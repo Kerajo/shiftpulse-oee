@@ -140,7 +140,7 @@ const reviews = computed(() => stops.value.map(stop => {
   const elapsed = asOf ? Math.max(0, (Date.parse(asOf) - Date.parse(stop.start)) / 1000) : undefined
   const row: StopJournalRow = {
     ...stop, durationSeconds: !stop.end && elapsed !== undefined ? Math.floor(elapsed / 60) * 60 : elapsed,
-    category: summary.category, cause: summary.heading, status: summary.category ? summary.heading : undefined,
+    category: summary.category, state: summary.state, status: summary.heading,
   }
   return { row, summary, messages, notes, hasResult: Boolean(result) }
 }))
@@ -162,6 +162,10 @@ interface FeedRow {
   text?: string
 }
 const diagnosticOrder = { machine_message: 1, master_note: 2, analysis_started: 3, analysis_result: 4 }
+const feedIcons = {
+  machine_message: 'mark', master_note: 'note', analysis_started: 'spark', analysis_result: 'spark',
+  state_changed: 'live', shift_finished: 'check',
+} as const
 const machineRows = computed<FeedRow[]>(() => props.events.map(event => ({
   key: 'machine-' + event.seq, type: event.type, at: event.occurred_at, timestamp: Date.parse(event.occurred_at),
   rank: 0, seq: event.seq, state: event.state, title: eventTitle(event), produced: event.produced,
@@ -308,16 +312,27 @@ function eventTitle(event: RunEvent) {
           Запустите новый прогон, чтобы увидеть сообщения станка, заметки мастера и разбор причин по мере их поступления.
         </p>
         <div ref="feedScroll" class="feed-scroll" tabindex="0" role="region" aria-label="Прокрутка ленты событий">
-          <table class="journal-table feed-table">
+          <table class="journal-table feed-table" aria-labelledby="event-heading">
             <colgroup><col class="feed-time-column" /><col /><col v-if="activeFilter !== 'incidents'" class="feed-output-column" /></colgroup>
             <thead><tr><th scope="col">Время</th><th scope="col">Событие</th><th v-if="activeFilter !== 'incidents'" scope="col" class="output-cell">Выпуск, шт.</th></tr></thead>
-            <tbody><tr v-for="row in rows" :key="row.key" :data-kind="row.type" :data-stop-id="row.stopId">
+            <tbody><tr v-for="row in rows" :key="row.key" :data-kind="row.type" :data-state="row.state" :data-stop-id="row.stopId">
               <td><time :datetime="row.at">{{ time(row.at, true) }}</time></td>
-              <td><span :class="['event-name', row.state]"><i v-if="row.state" aria-hidden="true"></i>{{ row.title }}</span>
-                <span v-if="row.context" class="event-context">{{ row.context }}</span>
-                <p v-if="row.text" class="event-text">{{ row.text }}</p>
+              <td><div class="feed-entry">
+                <span class="event-mark" aria-hidden="true">
+                  <UiIcon v-if="row.type !== 'cycle_completed'" :name="feedIcons[row.type]" />
+                </span>
+                <div class="event-copy">
+                  <div class="event-heading">
+                    <span class="event-name">{{ row.title }}</span>
+                    <button v-if="row.stopId" type="button" class="event-stop" :aria-label="'Открыть остановку ' + row.stopId"
+                      @click="selectStop(row.stopId)">{{ row.stopId }}<UiIcon name="arrow" /></button>
+                  </div>
+                  <p v-if="row.text" class="event-text">{{ row.text }}</p>
+                  <span v-if="row.context" class="event-context">{{ row.context }}</span>
+                </div>
+              </div>
               </td>
-              <td v-if="activeFilter !== 'incidents'" class="output-cell">{{ row.produced !== undefined ? '+' + number(row.produced) : '—' }}</td>
+              <td v-if="activeFilter !== 'incidents'" class="output-cell"><span :class="{ 'output-empty': row.produced === undefined }">{{ row.produced !== undefined ? '+' + number(row.produced) : '—' }}</span></td>
             </tr></tbody>
           </table>
           <p v-if="!rows.length" class="feed-empty">{{ events.length ? 'Событий этого типа пока нет.' : 'Первое событие ещё не поступило.' }}</p>
@@ -342,18 +357,18 @@ function eventTitle(event: RunEvent) {
 }
 .board-header { flex-wrap: wrap; }
 .board-title { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 14px; }
-.live-status.NO_SIGNAL i, .event-name.NO_SIGNAL i { background: #aa94cf; }
+.live-status.NO_SIGNAL i { background: #aa94cf; }
 .start-error { margin-top: 10px; line-height: 1.5; }
 .live-status {
   display: inline-flex; align-items: center; gap: 7px; padding: 5px 10px;
   color: var(--ink); background: #f3f3ef; border-radius: 20px;
   font-size: var(--text-label); font-weight: 600; line-height: 1.4;
 }
-.live-status i, .event-name i { display: inline-block; flex: none; width: 12px; height: 12px; border-radius: 3px; }
+.live-status i { display: inline-block; flex: none; width: 12px; height: 12px; border-radius: 3px; }
 .live-status i { background: #b7b9b6; }
-.live-status.RUN i, .event-name.RUN i { background: var(--run); }
-.live-status.STOP i, .event-name.STOP i { background: var(--stop); }
-.live-status.BREAK i, .event-name.BREAK i {
+.live-status.RUN i { background: var(--run); }
+.live-status.STOP i { background: var(--stop); }
+.live-status.BREAK i {
   background: var(--break-pattern); box-shadow: inset 0 0 0 1px var(--break-edge);
 }
 .live-status.STOP { color: var(--accent); background: var(--accent-tint); }
@@ -363,7 +378,6 @@ function eventTitle(event: RunEvent) {
 .run-metrics > div { display: flex; align-items: baseline; gap: 6px; }
 .run-metrics dt, .waiting-period > span { color: var(--muted); }
 .run-metrics dd { font-weight: 600; font-variant-numeric: tabular-nums; }
-.event-name { display: inline-flex; align-items: center; gap: 7px; }
 .telemetry :deep(.timeline-panel) { margin-bottom: 0; }
 .telemetry :deep(.legend) { font-size: var(--text-body); }
 
@@ -390,27 +404,47 @@ function eventTitle(event: RunEvent) {
 .feed-scroll { height: min(46vh, 27rem); overflow: auto; overflow-anchor: none; scrollbar-gutter: stable; }
 .feed-scroll:focus-visible { outline-offset: -3px; }
 .feed-table { table-layout: fixed; }
-.feed-time-column { width: clamp(78px, 20%, 190px); }
-.feed-output-column { width: clamp(68px, 14%, 140px); }
-.feed-table td { padding-block: 6px; vertical-align: top; border-block-start: 1px solid var(--line); }
-.feed-table th { position: sticky; top: 0; z-index: 1; background: white; }
+.feed-time-column { width: 7.5rem; }
+.feed-output-column { width: 7rem; }
+.feed-table :is(th, td) { padding: 8px 12px; }
+.feed-table td { vertical-align: top; border-bottom: 1px solid var(--line); line-height: 24px; }
+.feed-table th { position: sticky; top: 0; z-index: 1; background: var(--canvas, #f6f6f4); font-weight: 600; }
+.feed-table th:first-child { border-start-start-radius: 8px; }
+.feed-table th:last-child { border-start-end-radius: 8px; }
 .feed-table :is(th, td):first-child { white-space: nowrap; }
-.feed-table .output-cell { text-align: end; }
-.event-context { display: inline-block; margin-inline-start: 9px; color: var(--muted); font-size: var(--text-label); }
-.event-text { margin-top: 3px; max-width: 78ch; overflow-wrap: anywhere; }
-.feed-table time { color: var(--muted); font-size: var(--text-label); }
-.event-name.STOP { color: #ad281f; }
+.feed-table .output-cell { text-align: end; font-variant-numeric: tabular-nums; }
+.feed-table td.output-cell { font-weight: 600; }
+.output-empty { color: var(--muted); font-weight: 400; }
+.feed-table time { color: var(--muted); font-variant-numeric: tabular-nums; }
+.feed-entry { display: grid; grid-template-columns: 24px minmax(0, 1fr); gap: 9px; }
+.event-mark { display: grid; place-items: center; width: 24px; height: 24px; border-radius: 7px; background: #f1f1ee; color: #5a605d; }
+.event-mark .icon { width: 15px; height: 15px; }
+[data-kind='cycle_completed'] .event-mark { background: transparent; }
+[data-kind='cycle_completed'] .event-mark::before { content: ''; width: 6px; height: 6px; border-radius: 50%; background: #a0a5a2; }
+[data-kind='state_changed'][data-state='RUN'] .event-mark { color: #27658b; background: var(--run); }
+[data-kind='state_changed'][data-state='STOP'] .event-mark { color: var(--accent); background: var(--accent-tint); }
+[data-kind='analysis_result'] .event-mark, [data-kind='analysis_started'] .event-mark { color: #475f97; background: #edf2fa; }
+.event-heading { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; }
+.event-name { font-weight: 600; overflow-wrap: anywhere; }
+[data-kind='cycle_completed'] .event-name { font-weight: 400; }
+.event-stop { display: inline-flex; align-items: center; gap: 2px; padding: 0 5px; border: 0; border-radius: 4px; background: #f4f3f1; color: var(--ink); font: inherit; font-size: var(--text-label); line-height: 22px; }
+.event-stop:hover, .event-stop:focus-visible { background: var(--accent-tint); color: var(--accent); }
+.event-stop .icon { width: 12px; height: 12px; }
+.event-context { display: block; color: var(--muted); font-size: var(--text-label); line-height: 1.6; }
+.event-text { margin: 3px 0; max-width: 78ch; line-height: 1.5; overflow-wrap: anywhere; }
 .feed-empty { margin: 8px 6px; color: var(--muted); }
 
 .connection-warning { grid-column: 1 / -1; justify-content: flex-start; padding: 12px 16px; color: #863126; background: #fff3ed; border: 1px solid #eaccc0; border-radius: 12px; font-size: var(--text-body); }
 
 @media (min-width: 1100px) and (min-height: 830px) {
   .waiting-period { margin-block-start: 20px; padding-block-start: 16px; }
-  .feed-table td { padding-block: 8px; }
 }
 
 @container telemetry (max-width: 590px) {
-  .event-context { display: block; margin-inline-start: 0; }
+  .feed-time-column { width: 5.3rem; }
+  .feed-output-column { width: 4.7rem; }
+  .feed-table :is(th, td) { padding-inline: 5px; }
+  .feed-entry { gap: 5px; }
 }
 @container telemetry (max-width: 475px) {
   .run-board, .waiting-board { padding: 15px; }

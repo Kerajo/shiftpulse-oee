@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from 'vue'
+import { RefreshCw } from '@lucide/vue'
 import { categoryLabels, type Category, type StopDetail } from '../api'
 import { minutes } from '../format'
 import ReasonDialog from './ReasonDialog.vue'
@@ -69,14 +70,17 @@ function saveEdit(category: Category) {
 
   <DisclosurePanel v-if="decision || (suggestion && !failed)" :key="detail.record_id"
     label="Подробности разбора" button-class="review-toggle" body-class="review-details">
-    <template v-if="showPriorSuggestion">
-      <p class="prior-reason">{{ proposed ? 'Подсказка по записям — ' + categoryLabels[proposed].toLowerCase() : 'При разборе потребовалось уточнение.' }}</p>
-      <p class="reason-explanation">{{ explanation }}</p>
-    </template>
-    <p v-else-if="decision && failed">Получить подсказку по этим записям не удалось.</p>
-    <p v-if="decision">Повторная проверка записей сохранит выбранную вами причину.</p>
-    <p v-else>До подтверждения {{ minutes(detail.duration_seconds) }} мин этой остановки остаются на разборе.</p>
-    <button type="button" class="text-button" :disabled="busy" @click="emit('suggest')">
+    <div class="review-notes">
+      <template v-if="showPriorSuggestion">
+        <p class="prior-reason">{{ proposed ? 'Подсказка по записям — ' + categoryLabels[proposed].toLowerCase() : 'При разборе потребовалось уточнение.' }}</p>
+        <p class="reason-explanation">{{ explanation }}</p>
+      </template>
+      <p v-else-if="decision && failed">Получить подсказку по этим записям не удалось.</p>
+      <p v-if="decision">Повторная проверка записей сохранит выбранную вами причину.</p>
+      <p v-else>До подтверждения {{ minutes(detail.duration_seconds) }} мин этой остановки остаются на разборе.</p>
+    </div>
+    <button type="button" class="button secondary retry-review" :disabled="busy" @click="emit('suggest')">
+      <RefreshCw class="icon" aria-hidden="true" />
       {{ suggesting ? 'Сравниваем записи…' : suggestion ? 'Повторить разбор' : 'Предложить причину' }}
     </button>
   </DisclosurePanel>

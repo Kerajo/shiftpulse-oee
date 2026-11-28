@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { api, ApiError, categoryLabels, firstShift, overviewUrl, type Category, type Reason, type RunDiagnostic, type RunEvent, type RunSnapshot, type ShiftChoice, type ShiftSummary, type StopDetail } from './api'
-import { date, minutes, number, range } from './format'
+import { date, minutes, range } from './format'
+import DowntimeReasonRow from './components/DowntimeReasonRow.vue'
 import { getOverviewStopReview } from './overviewStopReview'
 import DisclosurePanel from './components/DisclosurePanel.vue'
 import LiveView from './components/LiveView.vue'
@@ -76,20 +77,19 @@ const reasonKeys = Object.keys(categoryLabels) as Reason[]
 const reasons = computed(() => {
   const data = shift.value
   if (!data) return []
-  const totalMinutes = data.downtime_seconds / 60
   return reasonKeys.map(key => {
     const value = data.minutes_by_category[key] ?? 0
-    return { key, label: categoryLabels[key], value, share: totalMinutes ? value / totalMinutes : 0 }
+    return { key, value }
   }).sort((a, b) => b.value - a.value)
 })
 const activeReasons = computed(() => reasons.value.filter(reason => reason.value > 0))
 const zeroReasons = computed(() => reasons.value.filter(reason => reason.key !== 'unclassified' && reason.value === 0))
 const journalRows = computed<StopJournalRow[]>(() => (shift.value?.stops ?? []).map(stop => {
   const row = { id: stop.record_id, start: stop.start, end: stop.end, durationSeconds: stop.duration_seconds }
-  if (stop.decision) return { ...row, category: stop.decision, status: 'Подтверждено' }
-  if (stop.needs_clarification) return { ...row, cause: 'Нужно уточнение' }
-  if (stop.suggested_category) return { ...row, category: stop.suggested_category, status: 'Вероятная причина' }
-  return { ...row, cause: 'Требует проверки' }
+  if (stop.decision) return { ...row, category: stop.decision, state: 'confirmed', status: 'Подтверждено' }
+  if (stop.needs_clarification) return { ...row, state: 'clarify', status: 'Нужно уточнение' }
+  if (stop.suggested_category) return { ...row, category: stop.suggested_category, state: 'proposed', status: 'Вероятная причина' }
+  return { ...row, state: 'pending', status: 'Требует проверки' }
 }))
 const pendingStops = computed(() => shift.value?.stops.filter(stop => !stop.decision) ?? [])
 const stopPlural = new Intl.PluralRules('ru')
@@ -523,20 +523,16 @@ onBeforeUnmount(() => {
               </template>
               <template #supplement>
                 <section class="surface reasons" aria-labelledby="reasons-heading">
-                  <header class="section-heading"><h2 id="reasons-heading">Простой по причинам</h2><p class="muted">{{ minutes(shift.downtime_seconds) }} мин</p></header>
-                  <dl v-if="activeReasons.length" v-auto-animate>
-                    <div v-for="reason in activeReasons" :key="reason.key">
-                      <dt>{{ reason.label }}</dt>
-                      <dd>
-                        <span class="reason-track" aria-hidden="true"><i :style="{ width: reason.share * 100 + '%' }" /></span>
-                        <span>{{ number(reason.value) }} мин</span>
-                      </dd>
-                    </div>
-                  </dl>
-                  <p v-else class="muted">За смену простоя не было.</p>
+                  <header class="section-heading"><h2 id="reasons-heading">Простой по причинам</h2></header>
+                  <div v-if="activeReasons.length" v-auto-animate>
+                    <DowntimeReasonRow v-for="reason in activeReasons" :key="reason.key" class="chart-row" :category="reason.key"
+                      :seconds="reason.value * 60" :scale-seconds="shift.downtime_seconds" />
+                  </div>
+                  <p v-else class="muted reasons-empty">За смену простоя не было.</p>
                   <div v-if="activeReasons.length && zeroReasons.length" class="zero-reasons">
                     <DisclosurePanel label="Категории без простоя">
-                      <ul v-auto-animate><li v-for="reason in zeroReasons" :key="reason.key">{{ reason.label }}</li></ul>
+                      <DowntimeReasonRow v-for="reason in zeroReasons" :key="reason.key" class="chart-row" :category="reason.key"
+                        :seconds="0" :scale-seconds="shift.downtime_seconds" />
                     </DisclosurePanel>
                   </div>
                 </section>

@@ -30,6 +30,7 @@ import { minutes, range, time } from '../format'
 import { arrivalsOnly } from '../motion'
 import UiIcon from './UiIcon.vue'
 import ReasonLabel from './ReasonLabel.vue'
+import ReasonStatus from './ReasonStatus.vue'
 
 const props = withDefaults(defineProps<StopReviewContent & {
   headingId: string
@@ -49,7 +50,6 @@ const groups = computed(() => [
   { title: 'Сообщение станка', icon: 'mark', entries: props.messages, empty: props.emptyMessages },
   { title: 'Заметка мастера', icon: 'note', entries: props.notes, empty: props.emptyNotes },
 ] as const)
-const icons = { pending: 'info', proposed: 'spark', confirmed: 'check', clarify: 'info', error: 'info' } as const
 // Polls can return fresh objects for the same analysis. Replay the entrance only for changed content.
 const summaryKey = computed(() => {
   const { state, heading, category, explanation, description, question, meta } = props.summary
@@ -69,7 +69,7 @@ const summaryKey = computed(() => {
       <div :key="summaryKey" class="reason-content">
         <h3 class="reason-heading">
           <ReasonLabel v-if="summary.category" :category="summary.category" />
-          <span class="reason-status"><UiIcon :name="icons[summary.state]" />{{ summary.heading }}</span>
+          <ReasonStatus :state="summary.state" :label="summary.heading" />
         </h3>
         <p v-if="summary.explanation" class="reason-explanation">{{ summary.explanation }}</p>
         <p v-else-if="summary.description">{{ summary.description }}</p>

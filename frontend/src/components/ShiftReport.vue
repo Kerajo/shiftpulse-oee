@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { ChevronDown, ChevronRight, RadioTower } from '@lucide/vue'
+import { ChevronRight, RadioTower } from '@lucide/vue'
 import { reportOverviewUrl } from '../api'
 import { date, minutes, percent, range } from '../format'
 import { getShiftReport, type ShiftReportData } from '../reportApi'
@@ -8,7 +8,8 @@ import PeriodCalculations from './PeriodCalculations.vue'
 import DisclosurePanel from './DisclosurePanel.vue'
 import ChoicePicker from './ChoicePicker.vue'
 import ShiftOverview, { type PeriodSummary } from './ShiftOverview.vue'
-import ReasonLabel from './ReasonLabel.vue'
+import MachineDowntime from './MachineDowntime.vue'
+import DowntimeReasonRow from './DowntimeReasonRow.vue'
 import ReportPeriodChart from './ReportPeriodChart.vue'
 import ReportShiftTable, { type ReportSort, type SortDirection } from './ReportShiftTable.vue'
 
@@ -239,20 +240,13 @@ onBeforeUnmount(() => window.removeEventListener('pageshow', restored))
       <section class="surface section" aria-labelledby="report-reasons-title">
         <h2 id="report-reasons-title">Простой по причинам</h2>
         <div class="reason-machines">
-        <article v-for="group in machineReasons" :key="group.machine.machine_id" class="machine-reasons" :aria-label="group.machine.machine_id">
-          <header>
-            <div><h3>{{ group.machine.machine_id }}</h3><span class="reason-products">{{ group.machine.products.join(', ') }}</span></div>
-            <p class="reason-total">{{ minutes(group.machine.downtime_seconds) }} <small>мин</small></p>
-          </header>
+        <MachineDowntime v-for="group in machineReasons" :key="group.machine.machine_id" :machine="group.machine.machine_id"
+          :product="group.machine.products.join(', ')" :total-seconds="group.machine.downtime_seconds">
           <div v-for="reason in group.reasons" :key="reason.key" class="reason-group">
-            <component :is="reason.stops.length ? 'button' : 'div'" class="reason-toggle" :class="{ 'awaiting-review': reason.category === 'unclassified' && reason.seconds > 0 }"
-              v-bind="reason.stops.length ? { type: 'button', 'aria-expanded': selectedReason === reason.key,
-                'aria-controls': 'report-' + reason.key, onClick: () => { selectedReason = selectedReason === reason.key ? null : reason.key } } : {}">
-              <ReasonLabel :category="reason.category" />
-              <span class="reason-track" aria-hidden="true"><i :style="{ width: 100 * reason.seconds / reasonScale + '%' }" /></span>
-              <strong>{{ minutes(reason.seconds) }} <small>мин</small></strong>
-              <ChevronDown v-if="reason.stops.length" class="reason-chevron" aria-hidden="true" />
-            </component>
+            <DowntimeReasonRow :category="reason.category" :seconds="reason.seconds" :scale-seconds="reasonScale"
+              :expanded="reason.stops.length ? selectedReason === reason.key : null"
+              v-bind="reason.stops.length ? { 'aria-controls': 'report-' + reason.key,
+                onClick: () => { selectedReason = selectedReason === reason.key ? null : reason.key } } : {}" />
             <div v-if="reason.stops.length" :id="'report-' + reason.key" class="disclosure-body"
               :data-open="selectedReason === reason.key" :inert="selectedReason !== reason.key" :aria-hidden="selectedReason !== reason.key">
             <div class="disclosure-clip"><ul class="stop-items">
@@ -263,7 +257,7 @@ onBeforeUnmount(() => window.removeEventListener('pageshow', restored))
               </li>
             </ul></div></div>
           </div>
-        </article>
+        </MachineDowntime>
         </div>
       </section>
     </template>
@@ -326,19 +320,6 @@ onBeforeUnmount(() => window.removeEventListener('pageshow', restored))
   .signal-gap { padding: 2px 4px; }
 }
 .reason-machines { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr)); gap: 14px; margin-top: 16px; align-items: start; }
-.machine-reasons { min-width: 0; border: 1px solid var(--line); border-radius: 13px; padding: 0 8px 6px; container: machine-causes / inline-size; }
-.machine-reasons header { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin: 0 -8px 5px; padding: 12px 15px; border-radius: 12px 12px 0 0; background: var(--canvas); }
-.machine-reasons h3 { font-size: 1rem; }
-.reason-products, .reason-total small, .reason-toggle small { color: var(--muted); font-size: var(--text-label); font-weight: 500; letter-spacing: normal; }
-.reason-total { font-size: 1.5rem; font-weight: 600; letter-spacing: -.04em; white-space: nowrap; }
-.reason-toggle { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(16px, 1fr) minmax(7ch, max-content) 14px; align-items: center; width: 100%; min-height: 39px; padding: 5px 7px; gap: 8px; border: 0; border-radius: 7px; background: transparent; color: inherit; font: inherit; text-align: start; }
-.reason-toggle strong { text-align: end; font-weight: 600; white-space: nowrap; }
-div.reason-toggle { color: var(--muted); }
-.reason-chevron { width: 14px; height: 14px; color: var(--muted); }
-.reason-toggle[aria-expanded=true] .reason-chevron { transform: rotate(180deg); }
-@media (prefers-reduced-motion: no-preference) { .reason-chevron { transition: transform var(--motion-fast) var(--motion-ease); } }
-button.reason-toggle:is(:hover, :focus-visible, [aria-expanded=true]) { background: var(--canvas); }
-.awaiting-review .reason-track i { background: var(--accent); }
 .stop-items { list-style: none; margin: 4px 6px 8px; padding: 0 10px; border-inline-start: 2px solid var(--line); }
 .stop-items li { display: grid; grid-template-columns: auto 1fr auto; align-items: baseline; gap: 4px 10px; padding-block: 7px; }
 .stop-items li + li { border-top: 1px solid var(--line); }
@@ -346,8 +327,6 @@ button.reason-toggle:is(:hover, :focus-visible, [aria-expanded=true]) { backgrou
 .stop-items a { color: var(--accent); font-weight: 600; text-underline-offset: 3px; }
 .stop-items span { color: var(--muted); }
 @container machine-causes (max-width: 370px) {
-  .reason-toggle { grid-template-columns: minmax(0, 1fr) auto 14px; gap: 5px; }
-  .reason-toggle .reason-track { display: none; }
   .stop-items li { grid-template-columns: 1fr auto; }
   .stop-items li span { grid-row: 2; grid-column: 1 / -1; font-size: var(--text-label); }
 }
