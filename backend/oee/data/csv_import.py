@@ -1,4 +1,5 @@
 import csv
+from bisect import bisect_left
 from collections import Counter
 from pathlib import Path
 from typing import TypeVar
@@ -95,8 +96,14 @@ def load_s01(data_dir: Path) -> ShiftData:
         raise DataImportError("planned_breaks.csv: расписание расходится с интервалами BREAK")
     if shift.seconds - sum(row.seconds for row in planned_breaks) != shift.planned_seconds:
         raise DataImportError("shifts.csv: planned_seconds расходится с длительностью смены и перерывов")
-    if any(not shift.start < row.end <= shift.end for row in cycles):
-        raise DataImportError("cycles.csv: завершение цикла за границей смены")
+    interval_ends = [interval.end for interval in intervals]
+    for cycle in cycles:
+        if not shift.start < cycle.end <= shift.end:
+            raise DataImportError(f"cycles.csv, cycle_no={cycle.cycle_no}: end за границей смены")
+        # At a transition the cycle completes before the state change is applied.
+        interval = intervals[bisect_left(interval_ends, cycle.end)]
+        if interval.state != "RUN":
+            raise DataImportError(f"cycles.csv, cycle_no={cycle.cycle_no}: end приходится на {interval.state}")
     if sum(row.produced for row in cycles) != quality.produced:
         raise DataImportError("cycles.csv: сумма поля produced расходится со сводкой quality.csv")
 

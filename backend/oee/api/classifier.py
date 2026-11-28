@@ -1,17 +1,23 @@
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 
+from oee.api.schemas import MachineId, ShiftId, StopId, error
 from oee.classifier import classify_stop
 from oee.data.repository import get_stop_detail, save_suggestion
 from oee.db import get_session
 from oee.domain.shift import Suggestion
 
-router = APIRouter()
+router = APIRouter(tags=["Классификация"])
 
 
-@router.post("/api/shifts/{machine_id}/{shift_id}/stops/{record_id}/suggestion", response_model=Suggestion)
+@router.post(
+    "/api/shifts/{machine_id}/{shift_id}/stops/{record_id}/suggestion", response_model=Suggestion,
+    summary="Предложить причину по сообщению станка и заметке мастера",
+    description="При противоречии ответ содержит needs_clarification=true. Сбой модели отражается в status=error.",
+    responses={404: error("Интервал STOP не найден."), 409: error("Исходные записи изменились во время анализа.")},
+)
 def request_suggestion(
-    machine_id: str, shift_id: str, record_id: str, session: Session = Depends(get_session),
+    machine_id: MachineId, shift_id: ShiftId, record_id: StopId, session: Session = Depends(get_session),
 ) -> Suggestion:
     stop = get_stop_detail(session, machine_id, shift_id, record_id)
     if stop is None:

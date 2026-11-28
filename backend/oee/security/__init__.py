@@ -3,14 +3,21 @@ import hmac
 import os
 import re
 from pathlib import Path
+from typing import Annotated
 
-from fastapi import HTTPException, Request
+from fastapi import HTTPException, Request, Security
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
 __all__ = ["ReplayTokenConfigurationError", "read_replay_token", "require_replay_token"]
 
 MAX_TOKEN_LENGTH = 512
 _TOKEN_PATTERN = r"[A-Za-z0-9._~+/-]+=*"
 _BEARER = re.compile(rf"Bearer +({_TOKEN_PATTERN})", re.IGNORECASE | re.ASCII)
+_replay_scheme = HTTPBearer(
+    scheme_name="ReplayBearer",
+    description="Секрет демонстрационного эмулятора во внутренней сети Compose.",
+    auto_error=False,
+)
 
 
 class ReplayTokenConfigurationError(RuntimeError):
@@ -38,7 +45,9 @@ def read_replay_token() -> str:
     return token
 
 
-def require_replay_token(request: Request) -> None:
+def require_replay_token(
+    request: Request, credentials: Annotated[HTTPAuthorizationCredentials | None, Security(_replay_scheme)]
+) -> None:
     """Authorize a replay mutation in the isolated S01 demo mode."""
     if os.getenv("OEE_MODE") != "demo":
         raise HTTPException(status_code=404, detail="Not found")
@@ -49,7 +58,7 @@ def require_replay_token(request: Request) -> None:
         headers={"WWW-Authenticate": "Bearer"},
     )
     authorizations = request.headers.getlist("authorization")
-    if len(authorizations) != 1 or len(authorizations[0]) > 1024:
+    if credentials is None or len(authorizations) != 1 or len(authorizations[0]) > 1024:
         raise unauthorized
     match = _BEARER.fullmatch(authorizations[0])
     if match is None or len(match[1]) > MAX_TOKEN_LENGTH:

@@ -27,11 +27,15 @@ jobs:
         run: docker compose exec -T api python -m pytest -q -p no:cacheprovider
       - name: Основной сценарий и закрытые маршруты
         run: |
+          python scripts/qa_api.py --url http://127.0.0.1:8080
+          docker compose exec -T api python - < scripts/qa_replay.py
           python scripts/verify_demo.py --decisions
           python scripts/security/check_demo_http.py --base-url http://127.0.0.1:8080
       - name: Прогон эмулятора
         run: |
           docker compose --profile demo run --rm -e REPLAY_SPEED=4800 replay
+          docker compose restart api
+          docker compose up -d --no-deps --wait --wait-timeout 60 api
           python scripts/verify_demo.py --persisted --replay
       - name: Диагностика
         if: failure()

@@ -9,7 +9,10 @@
 ```powershell
 docker compose exec -T api python -m pytest -q -p no:cacheprovider
 python scripts/verify_demo.py
+python scripts/qa_api.py --url http://127.0.0.1:8080
 ```
+
+Последняя команда проверяет публичный HTTP-контракт через Nginx. Интерактивно выполнить операцию для S01 можно в [Swagger UI](http://127.0.0.1:8080/docs/).
 
 Сборка образа `web` проверяет типы TypeScript и собирает Vue. Если меняли интерфейс или его зависимости, пересоберите образ.
 
@@ -17,9 +20,10 @@ python scripts/verify_demo.py
 docker compose build web
 ```
 
-Если меняли приём станочных событий или эмулятор, прогоните S01 и проверьте итоги.
+Если меняли приём станочных событий или эмулятор, на тестовом стенде проверьте повторную доставку и параллельные запросы, затем прогоните S01. Обе проверки создают собственные прогоны. Пример для PowerShell использует порт стенда по умолчанию.
 
 ```powershell
+Get-Content -Raw -Encoding utf8 scripts/qa_replay.py | docker compose exec -T api python -
 docker compose --profile demo run --rm -e REPLAY_SPEED=4800 replay
 python scripts/verify_demo.py --replay
 ```

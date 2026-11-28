@@ -2,10 +2,15 @@
   "name": "oee-s01-frontend",
   "version": "0.1.0",
   "private": true,
+  "scarfSettings": {
+    "enabled": false
+  },
   "type": "module",
   "scripts": {
+    "predev": "node scripts/prepare-swagger.mjs",
     "dev": "vite",
     "typecheck": "vue-tsc --noEmit",
+    "prebuild": "node scripts/prepare-swagger.mjs",
     "build": "vite build",
     "preview": "vite preview"
   },
@@ -14,6 +19,7 @@
   },
   "devDependencies": {
     "@vitejs/plugin-vue": "^6.0.0",
+    "swagger-ui-dist": "5.36.0",
     "typescript": "~5.9.3",
     "vite": "^7.3.0",
     "vue-tsc": "^3.2.0"

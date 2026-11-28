@@ -1,3 +1,4 @@
+from datetime import timedelta
 from pathlib import Path
 
 import pytest
@@ -186,5 +187,64 @@ def test_replay_cursor_retry_and_new_run_have_consistent_counters(s01_dir: Path)
             new_first_event = build_events(load_s01(s01_dir), "replay-b")[0]
             assert accept_event(session, new_first_event)["seq"] == 1
             assert run_updates(session, "replay-b", 0)["snapshot"]["produced"] == 0
+    finally:
+        engine.dispose()
+
+
+@pytest.mark.parametrize(("time", "state"), [("08:11", "STOP"), ("08:35", "BREAK")])
+def test_import_rejects_cycle_that_replay_cannot_count(s01_dir: Path, time: str, state: str) -> None:
+    cycles = s01_dir / "cycles.csv"
+    cycles.write_text(cycles.read_text(encoding="utf-8-sig").replace(stamp("08:10"), stamp(time)), encoding="utf-8")
+    with pytest.raises(DataImportError, match=rf"cycles\.csv.*cycle_no=1.*{state}"):
+        load_s01(s01_dir)
+
+
+def test_rejected_events_leave_run_open_and_counters_unchanged(s01_dir: Path) -> None:
+    engine = create_engine("sqlite+pysqlite://")
+    Base.metadata.create_all(engine)
+    try:
+        events = build_events(load_s01(s01_dir), "run-a")
+        first, cycle, *_, finish = events
+        with Session(engine) as session:
+            import_s01(session, s01_dir)
+            accept_event(session, first)
+            accept_event(session, cycle)
+            session.commit()
+            exceeded = cycle.model_copy(update={"event_id": "overflow", "produced": 2**31 - 1})
+            late = cycle.model_copy(update={
+                "event_id": "late", "occurred_at": finish.occurred_at + timedelta(seconds=1),
+            })
+            for invalid in (finish, late, exceeded):
+                with pytest.raises(ReplayConflict):
+                    accept_event(session, invalid)
+                session.commit()
+            view = run_updates(session, "run-a", 2)
+            assert view["next_after"] == 2 and view["events"] == []
+            assert (view["snapshot"]["finished"], view["snapshot"]["produced"]) == (False, 2)
+            for event in events[2:]:
+                accept_event(session, event)
+            session.commit()
+            assert run_updates(session, "run-a", 2)["snapshot"]["finished"]
+    finally:
+        engine.dispose()
+
+
+def test_finishing_during_a_stop_closes_its_duration(s01_dir: Path) -> None:
+    states = s01_dir / "states.csv"
+    contents = states.read_text(encoding="utf-8-sig")
+    states.write_text(contents.replace(f"{stamp('09:00')},RUN", f"{stamp('09:00')},STOP"), encoding="utf-8")
+    cycles = s01_dir / "cycles.csv"
+    contents = cycles.read_text(encoding="utf-8-sig")
+    cycles.write_text(contents.replace(stamp("09:00"), stamp("08:30")), encoding="utf-8")
+    engine = create_engine("sqlite+pysqlite://")
+    Base.metadata.create_all(engine)
+    try:
+        with Session(engine) as session:
+            import_s01(session, s01_dir)
+            for event in build_events(load_s01(s01_dir), "ending-in-stop"):
+                accept_event(session, event)
+            session.commit()
+            result = run_updates(session, "ending-in-stop", 0)["snapshot"]
+            assert result["finished"] and result["downtime_seconds"] == 1800
     finally:
         engine.dispose()

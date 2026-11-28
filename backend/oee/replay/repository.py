@@ -1,12 +1,15 @@
 from datetime import datetime
+from math import isclose
 
 from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
-from oee.data.models import ReplayEvent, ReplayRun
+from oee.data.models import ReplayEvent, ReplayRun, ShiftRecord
 from oee.data.repository import get_shift_data
 from oee.domain.events import CycleCompleted, ReplayEventBody, ShiftFinished, StateChanged, event_order
+
+MAX_DB_INTEGER = 2**31 - 1
 
 
 class ReplayConflict(ValueError):
@@ -54,18 +57,38 @@ def _create_run(session: Session, event: ReplayEventBody) -> ReplayRun:
     return run
 
 
+def _downtime_at_transition(run: ReplayRun, at: datetime) -> float:
+    if run.state == "STOP":
+        return run.downtime_seconds + (at - datetime.fromisoformat(run.state_since)).total_seconds()
+    return run.downtime_seconds
+
+
+def _validate_finish(session: Session, run: ReplayRun, event: ShiftFinished) -> None:
+    source = get_shift_data(session, run.machine_id, run.shift_id)
+    if event.occurred_at != source.shift.end:
+        raise ReplayConflict("Завершение прогона должно совпадать с концом смены.")
+    expected_downtime = sum(interval.seconds for interval in source.intervals if interval.state == "STOP")
+    if (
+        run.last_seq != len(source.cycles) + len(source.intervals)
+        or run.cycles != len(source.cycles)
+        or run.produced != source.quality.produced
+        or run.state != source.intervals[-1].state
+        or not isclose(_downtime_at_transition(run, event.occurred_at), expected_downtime, rel_tol=0, abs_tol=1e-6)
+    ):
+        raise ReplayConflict("Прогон неполон или его итоги расходятся с исходной сменой.")
+
+
 def _apply_event(run: ReplayRun, event: ReplayEventBody, payload: dict) -> None:
     if isinstance(event, CycleCompleted):
         if run.state != "RUN":
             raise ReplayConflict("Завершение цикла допустимо в состоянии RUN.")
+        if run.produced + event.produced > MAX_DB_INTEGER:
+            raise ReplayConflict("Выпуск прогона превышает допустимый предел счётчика.")
         run.cycles += 1
         run.produced += event.produced
         return
 
-    if run.state == "STOP":
-        run.downtime_seconds += (
-            event.occurred_at - datetime.fromisoformat(run.state_since)
-        ).total_seconds()
+    run.downtime_seconds = _downtime_at_transition(run, event.occurred_at)
     if isinstance(event, StateChanged):
         run.state = event.state
         run.state_since = payload["occurred_at"]
@@ -88,13 +111,19 @@ def accept_event(session: Session, event: ReplayEventBody) -> dict:
         return {"accepted": True, "duplicate": True, "seq": duplicate.seq}
     if run.finished:
         raise ReplayConflict("Прогон уже завершён.")
+    if run.last_seq >= MAX_DB_INTEGER:
+        raise ReplayConflict("Достигнут предел количества событий прогона.")
     current_order = event_order(event)
     if current_order < (datetime.fromisoformat(run.occurred_at), run.last_priority):
         raise ReplayConflict("Нарушен порядок событий.")
     if isinstance(event, ShiftFinished):
-        shift = get_shift_data(session, run.machine_id, run.shift_id)
-        if event.occurred_at != shift.shift.end:
-            raise ReplayConflict("Завершение прогона должно совпадать с концом смены.")
+        _validate_finish(session, run, event)
+    else:
+        end = session.scalar(select(ShiftRecord.source["shift"]["end"].as_string()).where(
+            ShiftRecord.machine_id == run.machine_id, ShiftRecord.shift_id == run.shift_id,
+        ))
+        if event.occurred_at > datetime.fromisoformat(end):
+            raise ReplayConflict("Событие выходит за границу смены.")
 
     _apply_event(run, event, payload)
     run.occurred_at = payload["occurred_at"]

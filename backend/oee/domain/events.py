@@ -9,7 +9,7 @@ EventID = Annotated[str, Field(min_length=1, max_length=100)]
 
 
 class SourceEvent(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", json_schema_serialization_defaults_required=True)
 
     run_id: EventID
     event_id: EventID
