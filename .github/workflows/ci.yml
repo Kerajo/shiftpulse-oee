@@ -11,6 +11,8 @@ jobs:
   demo:
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    env:
+      COMPOSE_PROJECT_NAME: shiftpulse-ci
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
       - name: Собрать и запустить Compose
@@ -37,6 +39,11 @@ jobs:
           docker compose restart api
           docker compose up -d --no-deps --wait --wait-timeout 60 api
           python scripts/verify_demo.py --persisted --replay
+      - name: Сценарий мастера в Chromium
+        run: |
+          npm ci --prefix scripts/browser
+          npm --prefix scripts/browser run browser:install -- --with-deps
+          npm --prefix scripts/browser test -- --project "$COMPOSE_PROJECT_NAME"
       - name: Диагностика
         if: failure()
         run: docker compose logs --no-color --tail 80

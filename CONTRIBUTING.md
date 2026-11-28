@@ -29,3 +29,18 @@ python scripts/verify_demo.py --replay
 ```
 
 В [GitHub Actions](.github/workflows/ci.yml) сборка Compose, тесты и сквозная проверка запускаются на `push` и `pull_request`. Локальные значения окружения и секреты хранятся в `.env` и `.secrets/`. В Git входят их образец `.env.example` и семь синтетических CSV S01.
+
+## Проверка интерфейса в Chromium
+
+Браузерный тест использует настоящие API и PostgreSQL, меняет решения мастера и запускает новый прогон эмулятора. Для проверки рядом с демонстрацией на Windows запустите отдельный Compose-проект из корня репозитория.
+
+```powershell
+./scripts/prepare-demo.ps1
+$env:OEE_WEB_PORT = '18081'
+docker compose -p shiftpulse-ui-test up --build -d --wait
+npm ci --prefix scripts/browser
+npm --prefix scripts/browser run browser:install
+npm --prefix scripts/browser test -- --project shiftpulse-ui-test
+docker compose -p shiftpulse-ui-test stop
+Remove-Item Env:OEE_WEB_PORT
+```

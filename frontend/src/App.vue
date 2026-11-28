@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { api, ApiError, categoryLabels, type Category, type Reason, type RunEvent, type RunSnapshot, type ShiftSummary, type StopDetail } from './api'
-import { date, minutes, number, percent, range } from './format'
+import { date, minutes, number, range } from './format'
 import LiveView from './components/LiveView.vue'
+import ShiftOverview from './components/ShiftOverview.vue'
 import ShiftTimeline from './components/ShiftTimeline.vue'
 import StopCard from './components/StopCard.vue'
 import UiIcon from './components/UiIcon.vue'
@@ -15,43 +16,60 @@ const shift = ref<ShiftSummary | null>(null)
 const detail = ref<StopDetail | null>(null)
 const loading = ref(true)
 const importing = ref(false)
+const importNotice = ref('')
 const stopLoading = ref(false)
 const shiftError = ref<string | null>(null)
+const failedImport = ref(false)
 const stopError = ref<string | null>(null)
 const operation = ref<'suggest' | 'save' | null>(null)
 const saved = ref(false)
 const run = ref<RunSnapshot | null>(null)
 const events = ref<RunEvent[]>([])
 const runError = ref(false)
-const reasons = Object.keys(categoryLabels) as Reason[]
+const runLoading = ref(true)
+const reasonKeys = Object.keys(categoryLabels) as Reason[]
+const reasons = computed(() => {
+  const data = shift.value
+  if (!data) return []
+  const totalMinutes = data.downtime_seconds / 60
+  return reasonKeys.map(key => {
+    const value = data.minutes_by_category[key] ?? 0
+    return { key, label: categoryLabels[key], value, share: totalMinutes ? value / totalMinutes : 0 }
+  }).sort((a, b) => b.value - a.value)
+})
 
 let stopRequest = 0
 let replayCursor = 0
 let replayTimer: ReturnType<typeof setTimeout> | undefined
 let mounted = false
+let pollGeneration = 0
 
-const scoreRows = computed(() => {
-  const data = shift.value
-  if (!data) return []
-  return [
-    { key: 'availability', label: 'Доступность', value: data.availability, detail: `${minutes(data.run_seconds)} из ${minutes(data.planned_seconds)} мин работы` },
-    { key: 'performance', label: 'Производительность', value: data.performance, detail: `${number(data.ideal_cycle_s / data.active_cavities * data.produced)} из ${number(data.run_seconds)} с` },
-    { key: 'quality', label: 'Качество', value: data.quality, detail: `${number(data.good)} из ${number(data.produced)} шт.` },
-  ]
-})
-
-function updateUrl() {
+function viewUrl(target: View) {
   const url = new URL(window.location.href)
-  if (view.value === 'live') url.searchParams.set('view', 'live')
+  if (target === 'live') url.searchParams.set('view', 'live')
   else url.searchParams.delete('view')
-  if (selected.value) url.searchParams.set('stop', selected.value)
+  if (target === 'shift' && selected.value) url.searchParams.set('stop', selected.value)
   else url.searchParams.delete('stop')
-  window.history.replaceState(null, '', url)
+  return url.pathname + url.search + url.hash
 }
 
-function setView(next: View) {
+function updateUrl() {
+  window.history.replaceState(null, '', viewUrl(view.value))
+}
+
+function navigate(event: MouseEvent, next: View) {
+  if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey || event.button !== 0) return
+  event.preventDefault()
+  if (view.value === next) return
+  window.history.pushState(null, '', viewUrl(next))
   view.value = next
-  updateUrl()
+}
+
+function restoreLocation() {
+  const query = new URLSearchParams(window.location.search)
+  view.value = query.get('view') === 'live' ? 'live' : 'shift'
+  const id = query.get('stop')
+  if (view.value === 'shift' && id && shift.value?.stops.some(stop => stop.record_id === id)) void selectStop(id)
 }
 
 function feedback(error: unknown, fallback: string) {
@@ -104,6 +122,7 @@ async function setShift(data: ShiftSummary, reloadStop = false) {
 async function loadShift() {
   loading.value = true
   shiftError.value = null
+  failedImport.value = false
   try {
     await setShift(await api.shift())
   } catch (error) {
@@ -118,9 +137,12 @@ async function loadShift() {
 async function importShift() {
   importing.value = true
   shiftError.value = null
+  importNotice.value = ''
   try {
     await setShift(await api.importShift(), true)
+    importNotice.value = 'Данные S01 обновлены'
   } catch (error) {
+    failedImport.value = true
     shiftError.value = feedback(error, 'Не удалось импортировать смену. Проверьте набор CSV и повторите запрос.')
   } finally {
     importing.value = false
@@ -132,6 +154,7 @@ async function refreshSummary() {
     shift.value = await api.shift()
     shiftError.value = null
   } catch (error) {
+    failedImport.value = false
     shiftError.value = feedback(error, 'Не удалось обновить сводку. Повторите запрос.')
   }
 }
@@ -172,77 +195,102 @@ async function decide(category: Category) {
   }
 }
 
-async function pollRun() {
+async function pollRun(generation: number) {
   try {
     const latest = await api.latestRun()
-    if (!mounted) return
-    if (latest && latest.run_id !== run.value?.run_id) {
+    if (generation !== pollGeneration) return
+    if (latest?.run_id !== run.value?.run_id) {
       run.value = latest
       replayCursor = 0
       events.value = []
     }
     if (latest && (!run.value?.finished || !events.value.length)) {
       const response = await api.run(latest.run_id, replayCursor)
-      if (!mounted) return
+      if (generation !== pollGeneration) return
       run.value = response.snapshot
       replayCursor = response.next_after
-      events.value = [...events.value, ...response.events].slice(-40)
+      if (response.events.length) events.value = [...events.value, ...response.events]
     }
     runError.value = false
   } catch {
-    runError.value = true
+    if (generation === pollGeneration) runError.value = true
   } finally {
-    if (mounted) replayTimer = setTimeout(pollRun, 700)
+    if (generation === pollGeneration) {
+      runLoading.value = false
+      replayTimer = setTimeout(() => pollRun(generation), 700)
+    }
   }
 }
+
+function syncPolling() {
+  pollGeneration++
+  clearTimeout(replayTimer)
+  if (mounted && view.value === 'live' && !document.hidden) {
+    runLoading.value = !run.value
+    void pollRun(pollGeneration)
+  }
+}
+
+watch(view, current => {
+  document.title = (current === 'shift' ? 'Обзор смены S01' : 'Эмулятор смены S01') + ' · ShiftPulse OEE'
+  syncPolling()
+}, { immediate: true })
 
 onMounted(() => {
   mounted = true
   void loadShift()
-  void pollRun()
+  syncPolling()
+  window.addEventListener('popstate', restoreLocation)
+  document.addEventListener('visibilitychange', syncPolling)
 })
 onBeforeUnmount(() => {
   mounted = false
-  clearTimeout(replayTimer)
+  syncPolling()
+  window.removeEventListener('popstate', restoreLocation)
+  document.removeEventListener('visibilitychange', syncPolling)
 })
 </script>
 
 <template>
   <a href="#main-content" class="skip-link">К содержанию</a>
   <div class="app-shell">
-    <aside class="sidebar" aria-label="Разделы приложения">
-      <div class="brand"><span><UiIcon name="mark" /></span><strong>Raduga KDR</strong></div>
+    <header class="topbar"><div class="topbar-inner">
+      <a class="brand" :href="viewUrl('shift')" @click="navigate($event, 'shift')">
+        <span class="brand-mark"><UiIcon name="live" /></span><strong>ShiftPulse</strong><span class="brand-edition">OEE</span>
+      </a>
       <nav aria-label="Основная навигация">
-        <button type="button" :aria-current="view === 'shift' ? 'page' : undefined" @click="setView('shift')">
-          <UiIcon name="shift" /> Разбор смены
-        </button>
-        <button type="button" :aria-current="view === 'live' ? 'page' : undefined" @click="setView('live')">
+        <a :href="viewUrl('shift')" :aria-current="view === 'shift' ? 'page' : undefined" @click="navigate($event, 'shift')">
+          <UiIcon name="shift" /> Обзор смены
+        </a>
+        <a :href="viewUrl('live')" :aria-current="view === 'live' ? 'page' : undefined" @click="navigate($event, 'live')">
           <UiIcon name="live" /> Эмулятор
-        </button>
+        </a>
       </nav>
-      <div class="sidebar-machine"><span>Термопластавтомат</span><strong>TPA-01</strong></div>
-    </aside>
+      <div class="topbar-machine"><UiIcon name="mark" /><span>Термопластавтомат</span><strong>{{ shift?.machine_id ?? 'TPA-01' }}</strong></div>
+    </div></header>
 
     <main id="main-content" class="workspace" tabindex="-1">
       <div class="workspace-inner">
         <header class="page-heading">
           <div>
-            <h1>{{ view === 'shift' ? 'Разбор смены S01' : 'Эмулятор смены S01' }}</h1>
-            <p v-if="view === 'shift' && shift" class="page-meta">
-              <span>{{ date(shift.start) }}</span><span>{{ range(shift.start, shift.end) }} · UTC+05:00</span><span>{{ shift.product }}</span>
+            <h1>{{ view === 'shift' ? 'Обзор смены' : 'Эмулятор смены' }} <span>{{ shift?.shift_id ?? 'S01' }}</span></h1>
+            <p v-if="shift" class="page-meta">
+              <span><UiIcon name="calendar" />{{ date(shift.start) }}</span><span><UiIcon name="clock" />{{ range(shift.start, shift.end) }} · UTC+05:00</span><span>Изделие «{{ shift.product }}»</span>
             </p>
             <p v-else class="page-meta">Термопластавтомат TPA-01</p>
           </div>
-          <button v-if="view === 'shift'" type="button" class="button" :class="shift ? 'secondary' : 'primary'"
+          <div v-if="view === 'shift'" class="import-actions"><span class="import-notice" role="status">{{ importNotice }}</span>
+          <button type="button" class="button" :class="shift ? 'secondary' : 'primary'"
             :disabled="loading || importing || operation !== null" @click="importShift">
             <UiIcon name="import" />{{ importing ? 'Импортируем…' : 'Импортировать S01' }}
-          </button>
+          </button></div>
         </header>
 
-        <LiveView v-if="view === 'live'" :run="run" :events="events" :error="runError" :shift="shift" />
+        <LiveView v-if="view === 'live'" :run="run" :events="events" :error="runError" :loading="runLoading" :shift="shift" />
         <template v-else>
           <div v-if="shiftError" class="error-banner" role="alert">
-            <p>{{ shiftError }}</p><button type="button" class="text-button" @click="loadShift">Повторить</button>
+            <p>{{ shiftError }}</p>
+            <button type="button" class="text-button" :disabled="loading || importing" @click="failedImport ? importShift() : loadShift()">Повторить</button>
           </div>
           <div v-if="loading && !shift" class="surface loading-panel" role="status" aria-busy="true">Загружаем смену…</div>
           <section v-else-if="!shift" class="surface empty-panel" aria-labelledby="empty-shift">
@@ -250,46 +298,12 @@ onBeforeUnmount(() => {
             <p>Импортируйте S01, чтобы увидеть выпуск, эффективность и причины остановок.</p>
           </section>
           <template v-else>
-            <section class="surface production" aria-labelledby="production-heading">
-              <h2 id="production-heading">Выпуск за смену</h2>
-              <dl class="production-metrics">
-                <div><dt>План годных</dt><dd>{{ number(shift.target_good) }} <small>шт.</small></dd></div>
-                <div><dt>Факт годных</dt><dd>{{ number(shift.good) }} <small>шт.</small></dd></div>
-                <div><dt>Недовыпуск</dt><dd class="shortfall">{{ number(shift.shortfall) }} <small>шт.</small></dd></div>
-                <div><dt>Брак</dt><dd>{{ number(shift.rejected) }} <small>шт.</small></dd></div>
-                <div><dt>Всего изготовлено</dt><dd>{{ number(shift.produced) }} <small>шт.</small></dd></div>
-              </dl>
-            </section>
-
-            <section class="surface efficiency" aria-labelledby="efficiency-heading">
-              <div class="oee-total"><h2 id="efficiency-heading">Эффективность</h2><div class="oee-value">{{ percent(shift.oee) }}</div><p>OEE за смену</p></div>
-              <div class="efficiency-details">
-                <dl class="score-table">
-                  <div v-for="score in scoreRows" :key="score.key" class="score-row">
-                    <dt>{{ score.label }}</dt><dd>{{ percent(score.value) }}</dd>
-                    <div class="score-meter" aria-hidden="true"><span :style="{ width: `${Math.max(0, Math.min(1, score.value)) * 100}%` }" /></div>
-                    <div class="score-note">{{ score.detail }}</div>
-                  </div>
-                </dl>
-                <details class="formulas">
-                  <summary>Формулы и исходные данные</summary>
-                  <dl>
-                    <div><dt>Плановое время</dt><dd>{{ number(shift.planned_seconds) }} с · {{ minutes(shift.planned_seconds) }} мин</dd></div>
-                    <div><dt>Время работы</dt><dd>{{ number(shift.run_seconds) }} с · {{ minutes(shift.run_seconds) }} мин</dd></div>
-                    <div><dt>Общий простой</dt><dd>{{ number(shift.downtime_seconds) }} с · {{ minutes(shift.downtime_seconds) }} мин</dd></div>
-                    <div><dt>Доступность</dt><dd>{{ minutes(shift.run_seconds) }} мин ÷ {{ minutes(shift.planned_seconds) }} мин = {{ percent(shift.availability) }}</dd></div>
-                    <div><dt>Производительность</dt><dd>({{ number(shift.ideal_cycle_s) }} с ÷ {{ shift.active_cavities }} гнезда) × {{ number(shift.produced) }} шт. ÷ {{ number(shift.run_seconds) }} с = {{ percent(shift.performance) }}</dd></div>
-                    <div><dt>Качество</dt><dd>{{ number(shift.good) }} шт. ÷ {{ number(shift.produced) }} шт. = {{ percent(shift.quality) }}</dd></div>
-                    <div><dt>OEE</dt><dd>Доступность × Производительность × Качество = {{ percent(shift.oee) }}</dd></div>
-                  </dl>
-                </details>
-              </div>
-            </section>
+            <ShiftOverview :shift="shift" />
 
             <ShiftTimeline :shift="shift" :selected="selected" @select="openStop" />
             <div class="stop-grid">
               <section class="surface stop-log" aria-labelledby="stop-log-heading">
-                <header class="section-heading"><h2 id="stop-log-heading">Журнал остановок</h2><p class="muted">{{ minutes(shift.downtime_seconds) }} мин</p></header>
+                <header class="section-heading"><h2 id="stop-log-heading">Журнал остановок</h2><span class="count" aria-label="Количество остановок">{{ shift.stops.length }}</span></header>
                 <table v-if="shift.stops.length" class="data-table">
                   <thead><tr><th scope="col">Время</th><th scope="col">Мин</th><th scope="col">Причина</th><th scope="col"><span class="sr-only">Открыть</span></th></tr></thead>
                   <tbody>
@@ -311,10 +325,14 @@ onBeforeUnmount(() => {
                 <p v-else class="muted">Выберите остановку в журнале или на шкале.</p>
               </section>
               <section class="surface reasons" aria-labelledby="reasons-heading">
-                <header class="section-heading"><h2 id="reasons-heading">Простой по причинам</h2><p class="muted">мин</p></header>
+                <header class="section-heading"><h2 id="reasons-heading">Простой по причинам</h2><p class="muted">{{ minutes(shift.downtime_seconds) }} мин</p></header>
                 <dl>
-                  <div v-for="reason in reasons" :key="reason">
-                    <dt>{{ categoryLabels[reason] }}</dt><dd>{{ number(shift.minutes_by_category[reason] ?? 0) }}</dd>
+                  <div v-for="reason in reasons" :key="reason.key">
+                    <dt>{{ reason.label }}</dt>
+                    <dd>
+                      <span class="reason-track" aria-hidden="true"><i :style="{ width: reason.share * 100 + '%' }" /></span>
+                      <span>{{ number(reason.value) }} мин</span>
+                    </dd>
                   </div>
                 </dl>
               </section>

@@ -8,14 +8,19 @@ const emit = defineEmits<{ select: [id: string] }>()
 const start = computed(() => Date.parse(props.shift.start))
 const span = computed(() => Date.parse(props.shift.end) - start.value)
 const hours = computed(() => Array.from({ length: 9 }, (_, i) => time(start.value + span.value * (i / 8))))
+const totals = computed(() => {
+  const seconds = { RUN: 0, STOP: 0, BREAK: 0 }
+  for (const item of props.shift.intervals) seconds[item.state] += item.seconds
+  return seconds
+})
 </script>
 
 <template>
   <section class="surface timeline-panel" aria-labelledby="timeline-heading">
     <header class="section-heading timeline-heading">
-      <h2 id="timeline-heading">Шкала смены</h2>
+      <h2 id="timeline-heading">Хронология смены</h2>
       <ul class="legend" aria-label="Состояния станка">
-        <li v-for="(label, state) in stateLabels" :key="state"><i class="state-dot" :class="state" />{{ label }}</li>
+        <li v-for="(label, state) in stateLabels" :key="state"><i class="state-dot" :class="state" />{{ label }} <b>{{ minutes(totals[state]) }} мин</b></li>
       </ul>
     </header>
     <div class="timeline" aria-label="Состояния станка по времени">

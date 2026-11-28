@@ -1,0 +1,11 @@
+{
+  "name": "shiftpulse-browser-tests",
+  "private": true,
+  "scripts": {
+    "test": "node operator.cjs",
+    "browser:install": "playwright-core install chromium"
+  },
+  "devDependencies": {
+    "playwright-core": "1.62.1"
+  }
+}

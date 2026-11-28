@@ -46,13 +46,13 @@ function saveEdit() {
     <header class="section-heading stop-heading">
       <div>
         <h2 id="stop-heading" tabindex="-1">Остановка {{ range(detail.start, detail.end) }}</h2>
-        <p class="muted">TPA-01 / S01</p>
+        <p class="muted">{{ detail.record_id }}</p>
       </div>
-      <p class="stop-duration"><strong>{{ minutes(detail.duration_seconds) }}</strong> мин</p>
+      <p class="stop-duration"><UiIcon name="clock" /><strong>{{ minutes(detail.duration_seconds) }} мин</strong></p>
     </header>
     <div class="sources">
       <section>
-        <h3>Сообщение станка</h3>
+        <h3><UiIcon name="mark" />Сообщение станка</h3>
         <div v-for="message in detail.messages" :key="message.record_id" class="source-entry">
           <time :datetime="message.time">{{ time(message.time, true) }}</time>
           <p>{{ message.message }}</p>
@@ -60,7 +60,7 @@ function saveEdit() {
         <p v-if="!detail.messages.length" class="muted">Сообщений в этот период нет.</p>
       </section>
       <section>
-        <h3>Заметка мастера</h3>
+        <h3><UiIcon name="note" />Заметка мастера</h3>
         <div v-for="note in detail.notes" :key="note.record_id" class="source-entry">
           <time :datetime="note.start">{{ range(note.start, note.end) }}</time>
           <p>{{ note.comment }}</p>
