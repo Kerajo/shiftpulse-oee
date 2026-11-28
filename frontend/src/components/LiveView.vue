@@ -1,11 +1,12 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from 'vue'
-import { categoryLabels, stateLabels, type MachineState, type RunDiagnostic, type RunEvent, type RunSnapshot, type ShiftSummary } from '../api'
+import { categoryLabels, overviewUrl, stateLabels, type MachineState, type RunDiagnostic, type RunEvent, type RunSnapshot, type ShiftChoice, type ShiftSummary } from '../api'
 import { displayExplanation, minutes, number, percent, time } from '../format'
 import { readFastMotion } from '../motion'
 import { getRunProgress } from '../runProgress'
 import JournalPanel from './JournalPanel.vue'
-import LiveEfficiency from './LiveEfficiency.vue'
+import ShiftOverview from './ShiftOverview.vue'
+import ShiftTimeline from './ShiftTimeline.vue'
 import type { StopSummary } from './StopDetailPanel.vue'
 import type { StopJournalRow } from './StopJournal.vue'
 import StopReviewSection from './StopReviewSection.vue'
@@ -17,6 +18,7 @@ const props = defineProps<{
   diagnostics: RunDiagnostic[]
   error: boolean
   shift: ShiftSummary | null
+  choice: ShiftChoice
   starting: boolean
   startError: string
 }>()
@@ -25,10 +27,37 @@ const replayActive = computed(() => Boolean(props.run?.web_managed && !props.run
 const startLabel = computed(() => {
   if (props.starting) return 'Запускаем…'
   if (replayActive.value) return 'Эмулятор работает'
+  if (!props.run && props.choice.shift_id !== 'S01') return 'Запустить ' + props.choice.shift_id
   return props.run?.finished ? 'Запустить ещё раз' : 'Запустить эмулятор'
 })
 const filters = { all: 'Все', incidents: 'Разбор остановок', states: 'Состояния', output: 'Выпуск' } as const
 const activeFilter = ref<keyof typeof filters>('all')
+const filterGroup = ref<HTMLElement | null>(null)
+const indicatorStyle = ref<{ transform: string; width: string; height: string; transition?: string }>()
+
+function positionIndicator(animate: boolean) {
+  const group = filterGroup.value
+  const selected = group?.querySelector<HTMLButtonElement>('button[aria-pressed="true"]')
+  if (!group || !selected) return
+  const track = group.getBoundingClientRect()
+  const button = selected.getBoundingClientRect()
+  const transform = `translate(${button.left - track.left}px, ${button.top - track.top}px)`
+  const width = button.width + 'px'
+  const height = button.height + 'px'
+  const current = indicatorStyle.value
+  if (current?.transform === transform && current.width === width && current.height === height) return
+  indicatorStyle.value = { transform, width, height, transition: animate && current ? undefined : 'none' }
+}
+
+watch(filterGroup, (group, _, onCleanup) => {
+  indicatorStyle.value = undefined
+  if (!group) return
+  positionIndicator(false)
+  const observer = new ResizeObserver(() => positionIndicator(false))
+  observer.observe(group)
+  group.querySelectorAll('button').forEach(button => observer.observe(button))
+  onCleanup(() => observer.disconnect())
+}, { flush: 'post' })
 const feedScroll = ref<HTMLDivElement | null>(null)
 const feedResults = ref<HTMLDivElement | null>(null)
 const chosenStop = ref<string | null>(null)
@@ -89,7 +118,9 @@ const reviews = computed(() => stops.value.map(stop => {
       const explanation = displayExplanation(suggestion.explanation || result.text, messages.map(item => item.text), notes.map(item => item.text))
       summary = {
         state: suggestion.needs_clarification ? 'clarify' : 'proposed',
-        heading: diagnosticTitle(result), explanation,
+        heading: !suggestion.needs_clarification && suggestion.category ? 'Вероятная причина' : diagnosticTitle(result),
+        category: suggestion.needs_clarification ? undefined : suggestion.category ?? undefined,
+        explanation,
         meta: analysisSource(result) + ' · ' + time(result.occurred_at, true),
       }
       if (suggestion.needs_clarification && !explanation.includes('?')) {
@@ -107,11 +138,9 @@ const reviews = computed(() => stops.value.map(stop => {
   }
   const asOf = stop.end ?? props.run?.as_of ?? props.run?.occurred_at
   const elapsed = asOf ? Math.max(0, (Date.parse(asOf) - Date.parse(stop.start)) / 1000) : undefined
-  const category = result?.suggestion?.category
-  const probable = summary.state === 'proposed' && category
   const row: StopJournalRow = {
     ...stop, durationSeconds: !stop.end && elapsed !== undefined ? Math.floor(elapsed / 60) * 60 : elapsed,
-    cause: probable ? categoryLabels[category] : summary.heading, status: probable ? 'Вероятная причина' : undefined,
+    category: summary.category, cause: summary.heading, status: summary.category ? summary.heading : undefined,
   }
   return { row, summary, messages, notes, hasResult: Boolean(result) }
 }))
@@ -158,6 +187,7 @@ const rows = computed(() => {
 
 // Fade the result once per filter choice. Incoming telemetry keeps the same scroll container and rows.
 watch(activeFilter, () => {
+  positionIndicator(true)
   const results = feedResults.value
   if (!results || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return
   for (const animation of results.getAnimations()) animation.cancel()
@@ -191,6 +221,15 @@ const runShift = computed(() => {
 })
 const progress = computed(() => getRunProgress(props.run, props.events, runShift.value))
 
+const liveReadings = computed(() => props.run && !props.run.finished ? {
+  produced: props.run.produced, availability: progress.value?.availability ?? null,
+  performance: progress.value?.performance ?? null,
+} : undefined)
+const timeline = computed(() => runShift.value && ({
+  start: runShift.value.start, end: runShift.value.end,
+  intervals: props.run?.finished ? runShift.value.intervals : progress.value?.intervals ?? [],
+}))
+
 function eventTitle(event: RunEvent) {
   if (event.type === 'state_changed') return event.state ? stateLabels[event.state] : 'Смена состояния'
   if (event.type === 'shift_finished') return 'Смена завершена'
@@ -214,50 +253,23 @@ function eventTitle(event: RunEvent) {
             {{ run.finished ? 'Прогон завершён' : run.state ? stateLabels[run.state] : 'До первого события' }}
           </span>
         </div>
-        <button type="button" class="button" :class="replayActive ? 'secondary' : 'primary'"
-          :disabled="error || starting || replayActive" @click="emit('start')">
-          <UiIcon v-if="replayActive" name="live" />
-          <svg v-else class="icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 4.8a.8.8 0 0 1 1.2-.69l11.4 7.2a.8.8 0 0 1 0 1.38l-11.4 7.2A.8.8 0 0 1 8 19.2z"/></svg>
-          {{ startLabel }}
-        </button>
+          <button type="button" class="button" :class="replayActive ? 'secondary' : 'primary'"
+            :disabled="error || starting || replayActive" @click="emit('start')">
+            <UiIcon v-if="replayActive" name="live" />
+            <UiIcon v-else name="play" />
+            {{ startLabel }}
+          </button>
       </header>
       <p v-if="startError" class="start-error text-error" role="alert">{{ startError }}</p>
 
       <dl v-if="run" class="run-metrics">
         <div><dt>Последнее событие</dt><dd class="event-clock">{{ run.occurred_at ? time(run.occurred_at, true) : '—' }}</dd></div>
         <div><dt>Циклы</dt><dd>{{ number(run.cycles) }}</dd></div>
-        <div><dt>Изготовлено</dt><dd>{{ number(run.produced) }} <small>шт.</small></dd></div>
-        <div><dt>Учтённый простой</dt><dd>{{ minutes(run.downtime_seconds) }} <small>мин</small></dd></div>
+        <div><dt>Прошло смены</dt><dd role="progressbar" aria-label="Прошло времени смены"
+          aria-valuemin="0" aria-valuemax="100" :aria-valuenow="Math.round((progress?.value ?? 0) * 100)">{{ percent(progress?.value ?? 0) }}</dd></div>
       </dl>
-      <LiveEfficiency v-if="runShift" :availability="progress?.availability ?? null" :performance="progress?.performance ?? null"
-        :finished="Boolean(run?.finished)" />
-
-      <div v-if="run && runShift" class="board-bottom">
-        <div class="shift-progress">
-          <div class="progress-meta">
-            <span>{{ progress ? 'Прошло ' + percent(progress.value) + ' смены' : 'Ожидаем первое событие' }}</span>
-            <ul class="track-key" aria-label="Обозначения на шкале">
-              <li v-for="(label, state) in stateLabels" :key="state"><i :class="state" aria-hidden="true"></i>{{ label }}</li>
-            </ul>
-          </div>
-          <div class="progress-track" role="progressbar" aria-label="Прошло времени смены" aria-valuemin="0"
-            aria-valuemax="100" :aria-valuenow="progress ? Math.round(100 * progress.value) : undefined" :aria-valuetext="progress ? percent(progress.value) : undefined">
-            <span v-if="progress && !progress.segments.length" class="pending-states" :style="{ width: (100 * progress.value) + '%' }"></span>
-            <span v-for="segment in progress?.segments" :key="segment.key" :class="segment.state" :style="{ width: segment.width + '%' }"></span>
-          </div>
-          <div class="progress-caption"><time :datetime="runShift.start">{{ time(runShift.start) }}</time>
-            <time :datetime="runShift.end">{{ time(runShift.end) }}</time>
-          </div>
-        </div>
-        <div v-if="run.finished" class="final-counts">
-          <span>По сводке ОТК</span>
-          <ul><li>Годные <strong>{{ number(runShift.good) }} шт.</strong></li>
-            <li>Брак <strong>{{ number(runShift.rejected) }} шт.</strong></li><li>OEE <strong>{{ percent(runShift.oee) }}</strong></li>
-          </ul>
-        </div>
-      </div>
       <p v-if="!run" class="waiting-message" role="status">
-        {{ error ? 'Лента откроется при восстановлении связи.' : 'Эмулятор воспроизводит смену S01 в ускоренном времени. В ленте будут видны выпуск, остановки и перерыв.' }}
+        {{ error ? 'Лента откроется при восстановлении связи.' : 'Эмулятор воспроизводит смену ' + choice.shift_id + ' в ускоренном времени. В ленте будут видны выпуск, остановки и перерыв.' }}
       </p>
       <div v-if="!run && shift" class="waiting-period">
         <span>Период смены</span>
@@ -269,19 +281,24 @@ function eventTitle(event: RunEvent) {
       </div>
     </section>
 
+    <ShiftOverview v-if="runShift" :shift="runShift" :live="liveReadings" replay />
+    <ShiftTimeline v-if="timeline" :shift="timeline" :selected="activeReview?.row.id ?? null"
+      replay @select="selectStop" />
+
     <StopReviewSection v-if="run" class="stop-grid--run" journal-heading-id="live-journal-heading" detail-heading-id="incident-heading"
       :rows="journalRows" :selected="activeReview?.row.id" :review="activeReview" empty-journal="Остановок пока нет."
       :empty-messages="hasDiagnostics ? 'Сообщение ещё не поступило.' : 'В этом прогоне нет записи.'"
       :empty-notes="hasDiagnostics ? 'Заметка ещё не поступила.' : 'В этом прогоне нет записи.'" @select="selectStop">
       <template v-if="activeReview?.hasResult" #actions>
-        <a class="button secondary" :href="'/?stop=' + encodeURIComponent(activeReview.row.id)">Открыть в обзоре смены</a>
+        <a class="button secondary" :href="overviewUrl(run, activeReview.row.id)">Открыть в обзоре смены</a>
       </template>
     </StopReviewSection>
 
     <JournalPanel v-if="run" class="feed-panel" heading-id="event-heading" title="Лента событий"
       :count="rows.length" count-label="Количество событий в ленте">
       <template #controls>
-        <div class="feed-filters" role="group" aria-label="Тип событий">
+        <div ref="filterGroup" class="feed-filters" role="group" aria-label="Тип событий">
+          <span v-show="indicatorStyle" class="filter-indicator" :style="indicatorStyle" aria-hidden="true"></span>
           <button v-for="(label, key) in filters" :key="key" type="button" :aria-pressed="activeFilter === key"
             @click="activeFilter = key">{{ label }}</button>
         </div>
@@ -320,48 +337,35 @@ function eventTitle(event: RunEvent) {
 
 .stop-card a.button { text-decoration: none; }
 .run-board, .waiting-board { padding: var(--panel-pad-y) var(--panel-pad-x); }
-.board-header, .connection-warning, .progress-caption {
+.board-header, .connection-warning {
   display: flex; align-items: center; justify-content: space-between; gap: 12px;
 }
 .board-header { flex-wrap: wrap; }
 .board-title { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 14px; }
+.live-status.NO_SIGNAL i, .event-name.NO_SIGNAL i { background: #aa94cf; }
 .start-error { margin-top: 10px; line-height: 1.5; }
 .live-status {
   display: inline-flex; align-items: center; gap: 7px; padding: 5px 10px;
   color: var(--ink); background: #f3f3ef; border-radius: 20px;
   font-size: var(--text-label); font-weight: 600; line-height: 1.4;
 }
-.live-status i, .track-key i, .event-name i { display: inline-block; flex: none; width: 12px; height: 12px; border-radius: 3px; }
+.live-status i, .event-name i { display: inline-block; flex: none; width: 12px; height: 12px; border-radius: 3px; }
 .live-status i { background: #b7b9b6; }
-.live-status.RUN i, .progress-track .RUN, .track-key .RUN, .event-name.RUN i { background: var(--run); }
-.live-status.STOP i, .progress-track .STOP, .track-key .STOP, .event-name.STOP i { background: var(--stop); }
-.live-status.BREAK i, .progress-track .BREAK, .track-key .BREAK, .event-name.BREAK i {
+.live-status.RUN i, .event-name.RUN i { background: var(--run); }
+.live-status.STOP i, .event-name.STOP i { background: var(--stop); }
+.live-status.BREAK i, .event-name.BREAK i {
   background: var(--break-pattern); box-shadow: inset 0 0 0 1px var(--break-edge);
 }
 .live-status.STOP { color: var(--accent); background: var(--accent-tint); }
 .live-status .icon { width: .9rem; height: .9rem; }
 
-.run-metrics { display: grid; grid-template-columns: 1.26fr .85fr 1fr 1fr; margin: 16px 0 0; }
-.run-metrics > div { min-width: 0; padding-inline: 18px; border-inline-start: 1px solid var(--line); }
-.run-metrics > div:first-child { border-inline-start: 0; padding-inline-start: 0; }
-.run-metrics > div:last-child { padding-inline-end: 0; }
-.run-metrics dt, .waiting-period > span { color: var(--muted); font-size: var(--text-label); }
-.run-metrics dd { margin-top: 6px; white-space: nowrap; font-size: clamp(1.875rem, 3.8cqi, 2.75rem); line-height: 1.1; font-weight: 550; letter-spacing: -.03em; font-variant-numeric: tabular-nums; }
-.run-metrics small { color: var(--muted); font-size: var(--text-body); font-weight: 450; letter-spacing: 0; }
-
-.board-bottom { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 24px; margin-top: 16px; padding-top: 11px; border-top: 1px solid var(--line); }
-.shift-progress { flex: 1 1 290px; min-width: 0; }
-.progress-meta { display: flex; align-items: center; flex-wrap: wrap; justify-content: space-between; gap: 5px 12px; font-size: var(--text-body); }
-.progress-track { display: flex; height: 8px; margin-top: 6px; overflow: hidden; border-radius: 3px; background: #eeefeb; }
-.progress-track span { flex: none; }
-.progress-track .pending-states { background: radial-gradient(circle, #929590 1px, transparent 1.5px) 0 0 / 5px 5px #f5f5f2; }
-.progress-caption { margin-top: 5px; color: var(--muted); font-size: var(--text-label); }
-.track-key { display: flex; flex-wrap: wrap; gap: 4px 12px; margin: 0; padding: 0; list-style: none; color: var(--muted); font-size: var(--text-label); }
-.track-key li, .event-name { display: inline-flex; align-items: center; gap: 7px; }
-.final-counts { color: var(--muted); font-size: var(--text-body); }
-.final-counts > span { font-size: var(--text-label); }
-.final-counts ul { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-top: 4px; padding: 0; list-style: none; }
-.final-counts strong { color: var(--ink); font-weight: 620; }
+.run-metrics { display: flex; align-items: baseline; flex-wrap: wrap; gap: 6px 24px; margin-top: 12px; font-size: var(--text-body); }
+.run-metrics > div { display: flex; align-items: baseline; gap: 6px; }
+.run-metrics dt, .waiting-period > span { color: var(--muted); }
+.run-metrics dd { font-weight: 600; font-variant-numeric: tabular-nums; }
+.event-name { display: inline-flex; align-items: center; gap: 7px; }
+.telemetry :deep(.timeline-panel) { margin-bottom: 0; }
+.telemetry :deep(.legend) { font-size: var(--text-body); }
 
 .waiting-message { max-width: 68ch; margin-top: 8px; color: var(--muted); font-size: var(--text-body); line-height: 1.5; }
 .waiting-period { margin-top: 14px; padding-top: 10px; border-top: 1px solid var(--line); }
@@ -370,14 +374,19 @@ function eventTitle(event: RunEvent) {
 .period-ruler { height: 8px; flex: 1; border-bottom: 1px solid #c7c7c0; background: repeating-linear-gradient(to right, #c7c7c0 0 1px, transparent 1px 12.5%); }
 
 .archive-notice { color: var(--muted); margin-bottom: var(--panel-pad-y); }
-.feed-filters { display: inline-flex; flex-wrap: wrap; max-width: 100%; align-items: center; padding: 3px; border-radius: 10px; background: #f2f1ee; gap: 2px; }
+.feed-filters { position: relative; isolation: isolate; display: inline-flex; flex-wrap: wrap; max-width: 100%; align-items: center; padding: 3px; border-radius: 10px; background: #f2f1ee; gap: 2px; }
+.filter-indicator {
+  position: absolute; top: 0; left: 0; pointer-events: none;
+  border: 1px solid #e1dbd7; border-radius: 7px; background: #fff;
+}
 .feed-filters button {
+  position: relative;
   min-height: 36px; padding: 6px 12px; border-radius: 7px; border: 1px solid transparent;
   font: inherit; font-size: var(--text-body); font-weight: 600; line-height: 1.3;
 }
 .feed-filters button { background: transparent; color: var(--muted, #686660); }
-.feed-filters button:hover { background: #e6e4df; color: var(--ink); }
-.feed-filters button[aria-pressed='true'] { color: var(--accent); background: #fff; border-color: #e1dbd7; }
+.feed-filters button:hover,
+.feed-filters button[aria-pressed='true'] { color: var(--ink); }
 .feed-scroll { height: min(46vh, 27rem); overflow: auto; overflow-anchor: none; scrollbar-gutter: stable; }
 .feed-scroll:focus-visible { outline-offset: -3px; }
 .feed-table { table-layout: fixed; }
@@ -396,37 +405,33 @@ function eventTitle(event: RunEvent) {
 .connection-warning { grid-column: 1 / -1; justify-content: flex-start; padding: 12px 16px; color: #863126; background: #fff3ed; border: 1px solid #eaccc0; border-radius: 12px; font-size: var(--text-body); }
 
 @media (min-width: 1100px) and (min-height: 830px) {
-  .run-metrics { margin-block-start: 24px; }
-  .board-bottom, .waiting-period { margin-block-start: 20px; padding-block-start: 16px; }
+  .waiting-period { margin-block-start: 20px; padding-block-start: 16px; }
   .feed-table td { padding-block: 8px; }
 }
 
-@container telemetry (max-width: 760px) {
-  .run-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 13px 0; }
-  .run-metrics > div:nth-child(odd) { padding-inline-start: 0; border-inline-start: 0; }
-}
 @container telemetry (max-width: 590px) {
   .event-context { display: block; margin-inline-start: 0; }
 }
 @container telemetry (max-width: 475px) {
   .run-board, .waiting-board { padding: 15px; }
-  .run-metrics { margin: 14px 0 0; }
-  .run-metrics > div { padding-inline: 10px; }
-  .run-metrics dt { line-height: 1.35; }
-  .run-metrics dd { font-size: 1.6rem; }
   .feed-panel { padding-inline: 14px; }
   .feed-filters { display: grid; width: 100%; grid-template-columns: auto auto; }
   .feed-filters button { padding-inline: 8px; }
   .feed-table :is(th, td) { padding-inline: 4px; }
 }
 @media (forced-colors: active) {
-  .progress-track, .live-status, .period-ruler { border: 1px solid CanvasText; }
+  .live-status, .period-ruler { border: 1px solid CanvasText; }
   .feed-filters button[aria-pressed='true'] { outline: 2px solid Highlight; }
 }
 
 @media (prefers-reduced-motion: no-preference) {
+  .filter-indicator {
+    transition-property: transform, width, height;
+    transition-duration: var(--motion-panel);
+    transition-timing-function: var(--motion-ease);
+  }
   .feed-filters button {
-    transition-property: color, background-color, border-color;
+    transition-property: color;
     transition-duration: var(--motion-fast);
     transition-timing-function: var(--motion-ease);
   }

@@ -3,7 +3,7 @@ import { nextTick, ref, useId, watch } from 'vue'
 import { arrivalsOnly } from '../motion'
 import UiIcon from './UiIcon.vue'
 
-defineProps<{ label: string; buttonClass?: string; bodyClass?: string }>()
+defineProps<{ label: string; buttonClass?: string; bodyClass?: string; bodyTarget?: string }>()
 const open = defineModel<boolean>('open', { default: false })
 const bodyId = useId()
 const button = ref<HTMLButtonElement | null>(null)
@@ -27,7 +27,7 @@ watch(open, async (expanded, _, onCleanup) => {
   const transitions = body.value?.getAnimations() ?? []
   await Promise.allSettled(transitions.map(transition => transition.finished))
   if (!cancelled) renderContent.value = false
-}, { flush: 'sync' })
+}, { flush: 'pre' })
 </script>
 
 <template>
@@ -35,12 +35,14 @@ watch(open, async (expanded, _, onCleanup) => {
     :aria-expanded="open" :aria-controls="bodyId" @click="open = !open">
     {{ label }} <UiIcon name="arrow" />
   </button>
+  <Teleport :to="bodyTarget || 'body'" :disabled="!bodyTarget" :defer="!!bodyTarget">
   <div :id="bodyId" ref="body" class="disclosure-body" :data-open="open"
     :inert="!open" :aria-hidden="!open">
     <div v-auto-animate="arrivalsOnly" class="disclosure-clip">
       <div v-if="renderContent" class="disclosure-content" :class="bodyClass"><slot /></div>
     </div>
   </div>
+  </Teleport>
 </template>
 
 <style>

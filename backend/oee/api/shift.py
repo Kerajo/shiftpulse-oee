@@ -1,11 +1,13 @@
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from oee.api.schemas import DecisionRequest, DecisionSaved, MachineId, ShiftId, ShiftSummary, StopDetail, StopId, error
+from oee.api.schemas import DecisionRequest, DecisionSaved, MachineId, ShiftChoice, ShiftId, ShiftSummary, StopDetail, StopId, error
 from oee.config import get_settings
 from oee.data.csv_import import DataImportError
+from oee.data.models import ShiftRecord
 from oee.data.repository import get_shift_summary, get_stop_detail, import_s01, save_decision
 from oee.db import get_session
 
@@ -13,6 +15,12 @@ router = APIRouter(tags=["Смена"])
 DatabaseSession = Annotated[Session, Depends(get_session)]
 shift_path = "/api/shifts/{machine_id}/{shift_id}"
 stop_path = f"{shift_path}/stops/{{record_id}}"
+
+
+@router.get("/api/shifts", response_model=list[ShiftChoice], summary="Список смен для обзора")
+def available_shifts(session: DatabaseSession) -> list:
+    query = select(ShiftRecord.machine_id, ShiftRecord.shift_id).order_by(ShiftRecord.shift_id, ShiftRecord.machine_id)
+    return list(session.execute(query).mappings())
 
 
 @router.post(

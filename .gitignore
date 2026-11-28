@@ -13,7 +13,7 @@ __pycache__/
 test-results/
 playwright-report/
 
-# В репозиторий входят только семь CSV из демонстрационного пакета S01.
+# Исходные CSV смен из пакета участников.
 /data/**
 !/data/basic/
 !/data/basic/S01/
@@ -24,3 +24,5 @@ playwright-report/
 !/data/basic/S01/quality.csv
 !/data/basic/S01/shifts.csv
 !/data/basic/S01/states.csv
+!/data/advanced/
+!/data/advanced/*.csv

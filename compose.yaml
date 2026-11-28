@@ -45,6 +45,7 @@ services:
       DB_PASSWORD_FILE: /run/secrets/db_app_password
       REPLAY_TOKEN_FILE: /run/secrets/replay_token
       DATA_DIR: /data/basic/S01
+      ADVANCED_DATA_DIR: /data/advanced
       REPLAY_SPEED: ${REPLAY_SPEED:-240}
       OEE_CLASSIFIER: ${OEE_CLASSIFIER:-openai}
       OPENAI_MODEL: ${OPENAI_MODEL:-gpt-6-luna}

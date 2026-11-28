@@ -1,4 +1,5 @@
 <script lang="ts">
+import type { Category } from '../api'
 export interface StopSource {
   id: string
   text: string
@@ -9,6 +10,7 @@ export interface StopSource {
 export interface StopSummary {
   state: 'pending' | 'proposed' | 'confirmed' | 'clarify' | 'error'
   heading: string
+  category?: Category
   explanation?: string
   description?: string
   question?: string
@@ -27,6 +29,7 @@ import { computed } from 'vue'
 import { minutes, range, time } from '../format'
 import { arrivalsOnly } from '../motion'
 import UiIcon from './UiIcon.vue'
+import ReasonLabel from './ReasonLabel.vue'
 
 const props = withDefaults(defineProps<StopReviewContent & {
   headingId: string
@@ -49,8 +52,8 @@ const groups = computed(() => [
 const icons = { pending: 'info', proposed: 'spark', confirmed: 'check', clarify: 'info', error: 'info' } as const
 // Polls can return fresh objects for the same analysis. Replay the entrance only for changed content.
 const summaryKey = computed(() => {
-  const { state, heading, explanation, description, question, meta } = props.summary
-  return JSON.stringify([props.recordId, state, heading, explanation, description, question, meta])
+  const { state, heading, category, explanation, description, question, meta } = props.summary
+  return JSON.stringify([props.recordId, state, heading, category, explanation, description, question, meta])
 })
 </script>
 
@@ -64,7 +67,10 @@ const summaryKey = computed(() => {
     </header>
     <div v-auto-animate="arrivalsOnly" class="reason-summary" :class="summary.state" aria-live="polite" :aria-busy="busy">
       <div :key="summaryKey" class="reason-content">
-        <h3 class="reason-heading"><UiIcon :name="icons[summary.state]" />{{ summary.heading }}</h3>
+        <h3 class="reason-heading">
+          <ReasonLabel v-if="summary.category" :category="summary.category" />
+          <span class="reason-status"><UiIcon :name="icons[summary.state]" />{{ summary.heading }}</span>
+        </h3>
         <p v-if="summary.explanation" class="reason-explanation">{{ summary.explanation }}</p>
         <p v-else-if="summary.description">{{ summary.description }}</p>
         <p v-if="summary.question" class="clarification-question">{{ summary.question }}</p>

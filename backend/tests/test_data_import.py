@@ -1,14 +1,15 @@
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
 from sqlalchemy import URL, create_engine
 from sqlalchemy.orm import Session
 
-from oee.data.csv_import import DataImportError, load_s01
+from oee.data.csv_import import DataImportError, load_s01, load_shift, read_rows
 from oee.data.models import Base, ReplayRun
-from oee.data.repository import get_stop_detail, import_s01, save_decision, save_suggestion
-from oee.domain.shift import Suggestion, stop_detail, summarize
+from oee.data.report import get_shift_report
+from oee.data.repository import get_stop_detail, import_s01, save_decision, save_suggestion, store_shift
+from oee.domain.shift import ShiftHeader, Suggestion, stop_detail, summarize
 from oee.replay import diagnostics
 from oee.replay.repository import ReplayConflict, accept_event, run_updates
 from oee.replay.schedule import INITIAL_DISPLAY_SECONDS, build_events
@@ -88,6 +89,60 @@ def test_calculation_keeps_reviews_out_of_oee_and_maps_reasons(s01_dir: Path) ->
         breakdown=0, changeover=0, material=0, other=10, unclassified=0
     )
     assert result["stops"][0]["suggested_category"] == "breakdown"
+
+
+def test_shift_report_weights_the_period_and_separates_unconfirmed_stops(s01_dir: Path) -> None:
+    # Same shift code and stop ID on two different machines.
+    for path in s01_dir.glob("*.csv"):
+        source = path.read_text(encoding="utf-8")
+        extra = source.split("\n", 1)[1].replace("TPA-01", "TPA-02").replace(DAY, "2026-11-02")
+        if path.name == "shifts.csv":
+            extra = extra.replace("3000,30,2,5", "3000,24,4,3")
+        elif path.name == "states.csv":
+            extra = extra.replace("08:30:00+05:00,RUN", "08:30:00+05:00,NO_SIGNAL")
+        elif path.name == "quality.csv":
+            extra = extra.replace("whole_shift,4,1", "observed_cycles_only,4,0")
+        path.write_text(source + extra, encoding="utf-8")
+
+    engine = create_engine("sqlite://")
+    Base.metadata.create_all(engine)
+    with Session(engine) as session:
+        for header in read_rows(s01_dir / "shifts.csv", ShiftHeader):
+            store_shift(session, load_shift(s01_dir, header))
+        save_suggestion(session, "TPA-02", "S01", "D0", {
+            "category": "other", "explanation": "Проверить", "needs_clarification": False, "status": "ok",
+        })
+        save_decision(session, "TPA-01", "S01", "D0", "breakdown")
+        session.commit()
+
+        report = get_shift_report(session, None, None, None)
+        assert [row.machine_id for row in report.shifts] == ["TPA-02", "TPA-01"]
+        assert report.totals.shift_count == 2
+        assert report.totals.stop_count == 2
+        assert report.totals.good == 7 and report.totals.target_good == 8
+        assert report.totals.oee == pytest.approx((3 * 15 + 4 * 6) / (3000 + 2400))
+        assert report.totals.plan_ratio == 7 / 8
+        assert report.totals.reject_ratio == 1 / 8
+        assert report.totals.observed_planned_seconds == 5400
+        assert report.totals.missing_seconds == 600
+        assert report.totals.coverage == pytest.approx(1 - 600 / 7200)
+        assert report.totals.quality_loss_seconds == 15
+        assert report.totals.performance_loss_seconds == 4200 - (60 + 24)
+        assert sum(reason.duration_seconds for reason in report.reasons) == report.totals.downtime_seconds == 1200
+        assigned = {r.category: [s.machine_id for s in r.stops] for r in report.reasons if r.stops}
+        assert assigned == {"breakdown": ["TPA-01"], "unclassified": ["TPA-02"]}
+
+        day = date(2026, 11, 2)
+        report = get_shift_report(session, day, day, "TPA-02")
+        assert report.available.machine_ids == ["TPA-01", "TPA-02"]
+        assert report.available.date_from == date(2026, 11, 1) and report.available.date_to == day
+        assert report.totals.shift_count == 1 and report.machines[0].products == ["Корпус"]
+        assert report.totals.oee == report.shifts[0].oee == 24 / 2400
+        empty = get_shift_report(session, day, day, "TPA-01")
+        assert empty.shifts == empty.machines == []
+        assert empty.totals.shift_count == 0
+        assert empty.totals.oee is empty.totals.plan_ratio is empty.totals.reject_ratio is None
+    engine.dispose()
 
 
 def test_stop_keeps_sources_and_excludes_touching_endpoints(s01_dir: Path) -> None:
@@ -211,6 +266,43 @@ def test_web_replay_reuses_active_run_and_resumes_from_saved_cursor(s01_dir: Pat
         assert remaining["snapshot"]["downtime_seconds"] == 600
         assert remaining["next_after"] == 8
         assert start_web_replay(session, 60)["run_id"] != run_id
+    engine.dispose()
+
+
+def test_next_shift_requires_completed_s01_and_replays_only_its_records(s01_dir):
+    for path in s01_dir.glob("*.csv"):
+        source = path.read_text(encoding="utf-8-sig")
+        extra = source.split("\n", 1)[1].replace("TPA-01,S01,", "TPA-02,S10,")
+        if path.name == "states.csv":
+            extra = extra.replace(f"R1,{stamp('08:20')},{stamp('08:30')},RUN", f"R1,{stamp('08:20')},{stamp('08:30')},NO_SIGNAL")
+        if path.name == "quality.csv":
+            extra = extra.replace("whole_shift", "observed_cycles_only")
+        path.write_text(source + extra, encoding="utf-8-sig")
+    engine = create_engine("sqlite+pysqlite://")
+    Base.metadata.create_all(engine)
+    worker = ReplayWorker(engine)
+    with Session(engine) as session, session.begin():
+        import_s01(session, s01_dir)
+        header = read_rows(s01_dir / "shifts.csv", ShiftHeader)[1]
+        summary = store_shift(session, load_shift(s01_dir, header))
+        assert summary["missing_seconds"] == 600
+        assert summary["coverage"] == pytest.approx(5 / 6)
+        with pytest.raises(ReplayConflict, match="Сначала"):
+            start_web_replay(session, 60, "TPA-02", "S10")
+        start_web_replay(session, 60)
+        with pytest.raises(ReplayConflict, match="Сейчас"):
+            start_web_replay(session, 60, "TPA-02", "S10")
+    worker.advance(datetime.now(timezone.utc) + timedelta(days=1))
+    with Session(engine) as session, session.begin():
+        run_id = start_web_replay(session, 60, "TPA-02", "S10")["run_id"]
+        assert start_web_replay(session, 60, "TPA-02", "S10")["run_id"] == run_id
+    worker.advance(datetime.now(timezone.utc) + timedelta(days=1))
+    with Session(engine) as session:
+        result = run_updates(session, run_id, 0)
+        assert result["snapshot"]["finished"]
+        assert result["snapshot"]["produced"] == summary["produced"]
+        assert all(event["shift_id"] == "S10" for event in result["events"])
+        assert any(event.get("state") == "NO_SIGNAL" for event in result["events"])
     engine.dispose()
 
 

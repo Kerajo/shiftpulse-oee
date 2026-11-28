@@ -28,7 +28,7 @@ class DataImportError(ValueError):
 Row = TypeVar("Row", bound=ShiftRow)
 
 
-def read_rows(path: Path, record_type: type[Row]) -> list[Row]:
+def read_rows(path: Path, record_type: type[Row], key: tuple[str, str] | None = None) -> list[Row]:
     rows = []
     try:
         with path.open(encoding="utf-8-sig", newline="") as file:
@@ -42,6 +42,8 @@ def read_rows(path: Path, record_type: type[Row]) -> list[Row]:
             for row in reader:
                 if None in row:
                     raise DataImportError(f"{path.name}, строка {reader.line_num}: лишние поля")
+                if key and (row.get("machine_id"), row.get("shift_id")) != key:
+                    continue
                 try:
                     record = record_type.model_validate(row)
                 except ValidationError as exc:
@@ -51,8 +53,7 @@ def read_rows(path: Path, record_type: type[Row]) -> list[Row]:
                     raise DataImportError(
                         f"{path.name}, строка {reader.line_num}, {field}: {message}"
                     ) from exc
-                if (record.machine_id, record.shift_id) == (MACHINE_ID, SHIFT_ID):
-                    rows.append(record)
+                rows.append(record)
     except FileNotFoundError as exc:
         raise DataImportError(f"{path.name}: файл не найден") from exc
     except (OSError, UnicodeError, csv.Error) as exc:
@@ -60,10 +61,10 @@ def read_rows(path: Path, record_type: type[Row]) -> list[Row]:
     return rows
 
 
-def read_one(path: Path, record_type: type[Row]) -> Row:
-    rows = read_rows(path, record_type)
+def read_one(path: Path, record_type: type[Row], key: tuple[str, str]) -> Row:
+    rows = read_rows(path, record_type, key)
     if len(rows) != 1:
-        raise DataImportError(f"{path.name}: ожидается одна строка для {MACHINE_ID}/{SHIFT_ID}")
+        raise DataImportError(f"{path.name}: ожидается одна строка для {key[0]}/{key[1]}")
     return rows[0]
 
 
@@ -74,13 +75,17 @@ def check_ids(filename: str, ids: list[str | int]) -> None:
 
 
 def load_s01(data_dir: Path) -> ShiftData:
-    shift = read_one(data_dir / "shifts.csv", ShiftHeader)
-    quality = read_one(data_dir / "quality.csv", Quality)
-    intervals = sorted(read_rows(data_dir / "states.csv", Interval), key=lambda row: row.start)
-    cycles = sorted(read_rows(data_dir / "cycles.csv", Cycle), key=lambda row: (row.end, row.cycle_no))
-    messages = sorted(read_rows(data_dir / "messages.csv", Message), key=lambda row: row.time)
-    notes = sorted(read_rows(data_dir / "notes.csv", Note), key=lambda row: row.start)
-    planned_breaks = sorted(read_rows(data_dir / "planned_breaks.csv", TimeRange), key=lambda row: row.start)
+    return load_shift(data_dir, read_one(data_dir / "shifts.csv", ShiftHeader, (MACHINE_ID, SHIFT_ID)))
+
+
+def load_shift(data_dir: Path, shift: ShiftHeader) -> ShiftData:
+    key = (shift.machine_id, shift.shift_id)
+    quality = read_one(data_dir / "quality.csv", Quality, key)
+    intervals = sorted(read_rows(data_dir / "states.csv", Interval, key), key=lambda row: row.start)
+    cycles = sorted(read_rows(data_dir / "cycles.csv", Cycle, key), key=lambda row: (row.end, row.cycle_no))
+    messages = sorted(read_rows(data_dir / "messages.csv", Message, key), key=lambda row: row.time)
+    notes = sorted(read_rows(data_dir / "notes.csv", Note, key), key=lambda row: row.start)
+    planned_breaks = sorted(read_rows(data_dir / "planned_breaks.csv", TimeRange, key), key=lambda row: row.start)
 
     check_ids("states.csv", [row.record_id for row in intervals])
     check_ids("cycles.csv", [row.cycle_no for row in cycles])

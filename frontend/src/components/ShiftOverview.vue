@@ -1,35 +1,49 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, useId } from 'vue'
 import type { ShiftSummary } from '../api'
 import { minutes, number, percent } from '../format'
 import DisclosurePanel from './DisclosurePanel.vue'
 
-const props = defineProps<{ shift: ShiftSummary }>()
-const durations = computed(() => [
+export interface PeriodSummary {
+  produced: number; good: number; rejected: number; target_good: number; shortfall: number
+  availability: number | null; performance: number | null; quality: number | null; oee: number | null
+}
+const props = defineProps<{
+  shift: ShiftSummary | PeriodSummary
+  live?: { produced: number; availability: number | null; performance: number | null }
+  replay?: boolean
+}>()
+const period = computed(() => !('ideal_cycle_s' in props.shift))
+const periodPanelId = 'period-formulas-' + useId()
+const oee = computed(() => props.live ? null : props.shift.oee)
+const durations = computed(() => 'planned_seconds' in props.shift ? [
   { label: 'Плановое время', seconds: props.shift.planned_seconds },
   { label: 'Время работы', seconds: props.shift.run_seconds },
   { label: 'Простой', seconds: props.shift.downtime_seconds },
-])
+] : [])
 const factors = computed(() => [
-  { label: 'Доступность', value: props.shift.availability },
-  { label: 'Производительность', value: props.shift.performance },
-  { label: 'Качество', value: props.shift.quality },
+  { label: 'Доступность', value: props.live ? props.live.availability : props.shift.availability },
+  { label: 'Производительность', value: props.live ? props.live.performance : props.shift.performance },
+  { label: 'Качество', value: props.live ? null : props.shift.quality },
 ])
-const planRatio = computed(() => props.shift.target_good > 0 ? props.shift.good / props.shift.target_good : null)
-const idealOutputSeconds = computed(() => props.shift.produced * props.shift.ideal_cycle_s / props.shift.active_cavities)
+const planRatio = computed(() => !props.live && props.shift.target_good > 0 ? props.shift.good / props.shift.target_good : null)
+const idealOutputSeconds = computed(() => 'ideal_cycle_s' in props.shift ? props.shift.produced * props.shift.ideal_cycle_s / props.shift.active_cavities : 0)
 function percentageOfTrack(value: number) {
   return Math.max(0, Math.min(1, value)) * 100
 }
 </script>
 
 <template>
-  <div class="overview">
+  <div class="overview" :class="{ 'replay-overview': replay || period, 'period-overview': period }">
+    <p v-if="!live && 'missing_seconds' in shift && shift.missing_seconds" class="coverage-note">Без связи {{ minutes(shift.missing_seconds) }} мин.
+      Покрытие смены — {{ percent(shift.coverage) }}.
+      Выпуск, выполнение плана и OEE показаны по зарегистрированным данным.</p>
     <div class="overview-grid">
       <section class="metric efficiency-panel" aria-labelledby="efficiency-heading">
         <h2 id="efficiency-heading">Эффективность<span class="long-label"> оборудования</span></h2>
         <div class="efficiency-body">
           <div class="gauge">
-            <svg viewBox="0 0 140 76" aria-hidden="true">
+            <svg viewBox="0 0 140 89" role="img" :aria-label="oee !== null ? 'OEE ' + percent(oee) : live ? 'OEE ожидает данных ОТК' : 'Нет данных для OEE'">
               <defs>
                 <pattern id="oee-remainder" patternUnits="userSpaceOnUse" width="5" height="5" patternTransform="rotate(36)">
                   <rect width="5" height="5" fill="#f6f5f2" />
@@ -37,23 +51,22 @@ function percentageOfTrack(value: number) {
                 </pattern>
               </defs>
               <path class="arc" d="M8 70 A62 62 0 0 1 132 70" stroke="url(#oee-remainder)" />
-              <path class="arc" d="M8 70 A62 62 0 0 1 132 70" pathLength="100" stroke="var(--signal)"
-                :stroke-dasharray="`${percentageOfTrack(shift.oee)} 100`" />
+              <path v-if="oee !== null" class="arc" d="M8 70 A62 62 0 0 1 132 70" pathLength="100" stroke="var(--signal)"
+                :stroke-dasharray="`${percentageOfTrack(oee)} 100`" />
+              <text x="70" y="70" text-anchor="middle" class="gauge-value" font-size="30">{{ oee === null ? '—' : number(oee * 100) }}<tspan v-if="oee !== null" font-size=".59em">%</tspan></text>
+              <text x="70" y="86" text-anchor="middle" class="gauge-caption">OEE</text>
             </svg>
-            <div v-auto-animate class="gauge-reading">
-              <strong :key="percent(shift.oee)">{{ number(shift.oee * 100) }}<small>%</small></strong>
-              <span>OEE</span>
-            </div>
           </div>
           <dl v-auto-animate class="factors">
-            <div v-for="factor in factors" :key="factor.label + percent(factor.value)">
-              <dt>{{ factor.label }}</dt><dd>{{ percent(factor.value) }}</dd>
+            <div v-for="factor in factors" :key="factor.label">
+              <dt>{{ factor.label }}</dt><dd>{{ factor.value === null ? '—' : percent(factor.value) }}</dd>
             </div>
           </dl>
         </div>
-        <div class="calculation">
-          <DisclosurePanel label="Формулы и исходные данные">
-            <div class="calculation-body">
+        <p v-if="live" class="quality-pending">Качество и OEE появятся после сводки ОТК.</p>
+        <div v-else class="calculation">
+          <DisclosurePanel label="Формулы и исходные данные" :body-target="period ? '#' + periodPanelId : undefined">
+            <div v-if="'ideal_cycle_s' in shift" class="calculation-body">
               <div class="calculation-grid">
                 <section v-for="duration in durations" :key="duration.label" class="calc-tile time-tile">
                   <h3>{{ duration.label }}</h3>
@@ -65,7 +78,7 @@ function percentageOfTrack(value: number) {
                 <section class="calc-tile">
                   <h3>Доступность</h3>
                   <strong>{{ percent(shift.availability) }}</strong>
-                  <p>Станок работал {{ minutes(shift.run_seconds) }} из {{ minutes(shift.planned_seconds) }} плановых минут.</p>
+                  <p>Станок работал {{ minutes(shift.run_seconds) }} из {{ minutes(shift.planned_seconds - (shift.missing_seconds || 0)) }} плановых минут{{ shift.missing_seconds ? ' с известным состоянием' : '' }}.</p>
                 </section>
                 <section class="calc-tile">
                   <h3>Качество</h3>
@@ -91,6 +104,7 @@ function percentageOfTrack(value: number) {
                 </section>
               </div>
             </div>
+            <slot v-else name="period-formulas" />
           </DisclosurePanel>
         </div>
       </section>
@@ -98,34 +112,46 @@ function percentageOfTrack(value: number) {
       <section v-auto-animate class="metric plan-panel" aria-labelledby="production-heading">
         <h2 id="production-heading">Выполнение плана</h2>
         <p v-if="planRatio !== null" :key="percent(planRatio)" class="metric-reading">{{ number(planRatio * 100) }}<small>%</small></p>
+        <p v-else-if="live && shift.target_good" class="metric-reading">—</p>
         <p v-else class="no-plan">План выпуска не задан</p>
         <div v-if="planRatio !== null" class="plan-track" aria-hidden="true">
           <i :style="{ width: percentageOfTrack(planRatio) + '%' }" />
         </div>
-        <p :key="shift.good + '/' + shift.target_good" class="plan-quantity"><b>{{ number(shift.good) }}</b> годных<span v-if="planRatio !== null"> из <b>{{ number(shift.target_good) }}</b> шт.</span></p>
+        <p v-if="live && shift.target_good" class="plan-quantity">Цель — <b>{{ number(shift.target_good) }} годных шт.</b> Итог после ОТК.</p>
+        <p v-else-if="!live" class="plan-quantity"><b>{{ number(shift.good) }}</b> годных<span v-if="planRatio !== null"> из <b>{{ number(shift.target_good) }}</b> шт.</span></p>
       </section>
 
       <section class="metric output-panel" aria-labelledby="output-heading">
         <div v-auto-animate class="output-total">
-          <h2 id="output-heading">Выпуск за смену</h2>
-          <p :key="shift.produced" class="metric-reading">{{ number(shift.produced) }}<small>шт.</small></p>
+          <h2 id="output-heading">{{ period ? 'Выпуск за период' : 'Выпуск за смену' }}</h2>
+          <p class="metric-reading">{{ number(live?.produced ?? shift.produced) }}<small>шт.</small></p>
         </div>
         <dl v-auto-animate class="output-totals">
-          <div :key="'rejected-' + shift.rejected"><dt>Брак</dt><dd>{{ number(shift.rejected) }} <small>шт.</small></dd></div>
-          <div :key="'shortfall-' + shift.shortfall"><dt>{{ shift.shortfall < 0 ? 'Сверх плана' : 'Недовыпуск' }}</dt><dd>{{ number(Math.abs(shift.shortfall)) }} <small>шт.</small></dd></div>
+          <div v-if="replay || period"><dt>Годные</dt><dd>{{ live ? '—' : number(shift.good) }} <small v-if="!live">шт.</small></dd></div>
+          <div><dt>Брак</dt><dd>{{ live ? '—' : number(shift.rejected) }} <small v-if="!live">шт.</small></dd></div>
+          <div><dt>{{ !live && shift.shortfall < 0 ? 'Сверх плана' : 'Недовыпуск' }}</dt><dd>{{ live ? '—' : number(Math.abs(shift.shortfall)) }} <small v-if="!live">шт.</small></dd></div>
         </dl>
       </section>
     </div>
+    <div v-if="period" :id="periodPanelId" class="period-formulas" />
   </div>
 </template>
 
+<style scoped src="./calculation-tiles.css"></style>
 <style scoped>
+.coverage-note { padding: 10px 14px; margin-bottom: 12px; border-radius: 9px; background: #f2eafa; }
+.overview.replay-overview { margin-bottom: 0; }
+.period-formulas :deep(.disclosure-content) { padding-top: var(--panel-gap); }
+.quality-pending { padding-block: 8px; border-top: 1px solid var(--line); color: var(--muted); }
+.replay-overview .output-totals > div { display: grid; gap: 2px; }
+.replay-overview .output-totals dt { font-size: var(--text-body); }
+.replay-overview .output-totals dd { font-size: 1.375rem; line-height: 1.15; }
+.replay-overview .factors dd { font-size: 1rem; }
 .overview {
   --signal: #e34943;
   --metric-gap: 8px;
   --metric-number: 2.25rem;
-  --gauge-width: 128px;
-  --gauge-number: 1.875rem;
+  --gauge-width: 144px;
   --rule-height: 6px;
   container: overview / inline-size;
   margin-bottom: var(--panel-gap, 12px);
@@ -138,55 +164,19 @@ function percentageOfTrack(value: number) {
 .gauge { position: relative; width: var(--gauge-width); max-width: 40%; flex: none; }
 .gauge svg { width: 100%; display: block; }
 .arc { stroke-width: 14px; fill: none; }
-.gauge-reading { position: absolute; inset: auto 0 1.5%; display: grid; justify-items: center; gap: 2px; }
-.gauge-reading strong { font-size: var(--gauge-number); font-weight: 600; line-height: 1; letter-spacing: -.035em; }
-.gauge-reading small { font-size: .59em; font-weight: 510; }
-.gauge-reading span { font-size: var(--text-micro, .625rem); font-weight: 600; line-height: 1.2; color: var(--muted); letter-spacing: .06em; }
+.gauge-value { fill: var(--ink); font-weight: 600; letter-spacing: -.035em; }
+.gauge-caption { fill: var(--muted); font-size: 10px; font-weight: 600; letter-spacing: .06em; }
 .factors { flex: 1; max-width: 290px; display: grid; gap: 4px; }
 .factors > div { display: flex; align-items: baseline; justify-content: space-between; gap: 6px; }
-.factors dt, .factors dd { line-height: 1.4; }
-.factors dt { color: var(--muted); font-size: var(--text-label, .75rem); }
+.factors dt, .factors dd { font-size: var(--text-body); line-height: 1.4; }
+.factors dt { color: var(--muted); }
 .factors dd { font-weight: 610; white-space: nowrap; }
 .calculation { border-top: 1px solid var(--line); }
 .calculation :deep(.disclosure-toggle) { width: 100%; min-height: 32px; justify-content: space-between; color: var(--muted); font-size: var(--text-label, .75rem); line-height: 1.4; }
 .calculation :deep(.disclosure-toggle:focus-visible) { outline-offset: -2px; }
+.period-overview .calculation :deep(.disclosure-toggle) { padding-inline: 6px; border-radius: 5px; }
+.period-overview .calculation :deep(.disclosure-toggle[aria-expanded=true]) { color: var(--ink); background: #f8f7f5; }
 .calculation :deep(.disclosure-body) { margin-inline: -8px; }
-.calculation-body { container: calculation / inline-size; padding: 8px 8px 20px; }
-.calculation-grid {
-  display: grid; grid-template-columns: repeat(6, minmax(0, 1fr));
-  gap: clamp(12px, 2.6cqi, 16px);
-}
-.calc-tile {
-  font-size: .8125rem;
-  grid-column: span 3; display: flex; flex-direction: column;
-  min-width: 0; padding: clamp(16px, 3.5cqi, 22px);
-  border: 1px solid var(--line); border-radius: 16px;
-  background: #fff;
-  box-shadow: 0 2px 6px -3px rgb(34 35 33 / 6%);
-}
-.calc-tile h3 { color: var(--muted); font-size: inherit; line-height: 1.4; font-weight: 520; }
-.calc-tile p { line-height: 1.55; }
-.calc-tile strong {
-  display: block; margin-block: 6px 0; font-size: clamp(1.75rem, 6cqi, 2.25rem);
-  line-height: 1.1; font-weight: 560; letter-spacing: -.035em;
-}
-.calc-tile > p:not(.duration-values) { margin-top: auto; padding-top: 20px; }
-.time-tile { grid-column: span 2; }
-.duration-values { flex: 1; display: flex; flex-direction: column; }
-.duration-values small, .time-equivalents { font-size: var(--text-label); font-weight: 450; color: var(--muted); letter-spacing: normal; }
-.time-equivalents { display: block; margin-top: auto; padding-top: 22px; }
-.time-equivalents span { white-space: nowrap; }
-.wide-tile { grid-column: 1 / -1; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.8fr); align-items: start; gap: 22px; }
-.equation { margin-top: 10px; font-weight: 550; }
-.oee-result strong { color: var(--accent); }
-@container calculation (max-width: 460px) {
-  .wide-tile { grid-template-columns: 1fr; gap: 16px; }
-}
-@container calculation (max-width: 400px) {
-  .calc-tile { grid-column: 1 / -1; }
-  .duration-values { flex-direction: row; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 12px; }
-  .time-equivalents { margin: 0; padding: 0; }
-}
 .metric-reading { margin-top: var(--metric-gap); color: var(--ink); font-size: var(--metric-number); line-height: 1.1; font-weight: 560; letter-spacing: -.035em; }
 .metric-reading small { margin-left: .2em; font-size: .48em; font-weight: 500; color: var(--muted); letter-spacing: normal; }
 .plan-track { margin-block: var(--metric-gap); height: var(--rule-height); background: #f4ded9; border-radius: 12px; overflow: hidden; }
@@ -200,7 +190,7 @@ function percentageOfTrack(value: number) {
 .output-totals dt, .output-totals dd { line-height: 1.5; }
 .output-totals dd { font-weight: 620; white-space: nowrap; }
 @media (min-width: 1100px) and (min-height: 830px) {
-  .overview { --metric-gap: 11px; --metric-number: 2.5rem; --gauge-width: 146px; --gauge-number: 2.125rem; }
+  .overview { --metric-gap: 11px; --metric-number: 2.5rem; --gauge-width: 164px; }
   .calculation :deep(.disclosure-toggle) { min-height: 36px; }
   .factors { gap: 5px; }
 }
@@ -214,14 +204,20 @@ function percentageOfTrack(value: number) {
   .calculation { display: contents; }
   .calculation :deep(.disclosure-toggle) { border-top: 1px solid var(--line); }
   .plan-panel, .output-panel { grid-row: 1 / 4; }
-  .plan-panel { grid-column: 2; }
+  .plan-panel { grid-column: 2; display: flex; flex-direction: column; }
   .output-panel { grid-column: 3; }
+  .plan-panel :is(.metric-reading, .no-plan) { flex: 1; align-content: center; }
+}
+@container overview (width > 840px) {
+  .output-panel, .output-total { display: flex; flex-direction: column; }
+  .output-total, .output-total .metric-reading { flex: 1; }
+  .output-total .metric-reading { align-content: center; }
 }
 @container overview (max-width: 950px) {
   .overview-grid { grid-template-columns: minmax(0, 1.42fr) minmax(0, 1fr) minmax(0, 1fr); }
   .metric { padding-inline: 14px; }
   .efficiency-body { gap: 9px; }
-  .gauge { width: 110px; --gauge-number: 1.625rem; }
+  .gauge { width: 124px; }
   .output-totals { gap: 10px; }
 }
 @container overview (max-width: 840px) {
@@ -245,7 +241,7 @@ function percentageOfTrack(value: number) {
   .output-totals > div { display: flex; gap: 1px 4px; }
 }
 @container overview (max-width: 350px) {
-  .gauge { width: 88px; --gauge-number: 1.375rem; }
+  .gauge { width: 98px; }
   .factors > div { flex-wrap: wrap; gap: 0 4px; }
 }
 @container overview (max-width: 410px) {

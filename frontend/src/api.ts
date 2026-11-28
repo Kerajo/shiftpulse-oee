@@ -10,7 +10,7 @@ export type Reason = keyof typeof categoryLabels
 export type Category = Exclude<Reason, 'unclassified'>
 export const categories = ['breakdown', 'changeover', 'material', 'other'] as const
 
-export const stateLabels = { RUN: 'Работа', STOP: 'Простой', BREAK: 'Перерыв' } as const
+export const stateLabels = { RUN: 'Работа', STOP: 'Простой', BREAK: 'Перерыв', NO_SIGNAL: 'Нет связи' } as const
 export type MachineState = keyof typeof stateLabels
 
 export interface Interval {
@@ -39,6 +39,9 @@ export interface ShiftSummary {
   start: string
   end: string
   planned_seconds: number
+  missing_seconds: number
+  coverage: number
+  quality_scope: 'whole_shift' | 'observed_cycles_only'
   run_seconds: number
   downtime_seconds: number
   ideal_cycle_s: number
@@ -118,7 +121,28 @@ export interface RunResponse {
   diagnostics_pending: boolean
 }
 
-const base = '/api/shifts/TPA-01/S01'
+export type ShiftChoice = Pick<ShiftSummary, 'machine_id' | 'shift_id'>
+export const firstShift: ShiftChoice = { machine_id: 'TPA-01', shift_id: 'S01' }
+
+export function overviewUrl(shift: ShiftChoice, stopId?: string) {
+  const query = new URLSearchParams()
+  if (shift.shift_id !== firstShift.shift_id || shift.machine_id !== firstShift.machine_id) {
+    query.set('machine', shift.machine_id)
+    query.set('shift', shift.shift_id)
+  }
+  if (stopId) query.set('stop', stopId)
+  return query.size ? '/?' + query : '/'
+}
+
+export function reportOverviewUrl(shift: ShiftChoice, stopId?: string) {
+  const url = new URL(overviewUrl(shift, stopId), window.location.origin)
+  url.searchParams.set('returnTo', window.location.pathname + window.location.search)
+  return url.pathname + url.search + (stopId ? '#stop-heading' : '')
+}
+
+function shiftPath(shift: ShiftChoice) {
+  return '/api/shifts/' + encodeURIComponent(shift.machine_id) + '/' + encodeURIComponent(shift.shift_id)
+}
 
 export class ApiError extends Error {
   constructor(public status: number, message: string) {
@@ -142,16 +166,18 @@ async function request<T>(path: string, method = 'GET', body?: object): Promise<
   return response.json() as Promise<T>
 }
 
-function stopPath(stopId: string) {
-  return `${base}/stops/${encodeURIComponent(stopId)}`
+function stopPath(shift: ShiftChoice, stopId: string) {
+  return `${shiftPath(shift)}/stops/${encodeURIComponent(stopId)}`
 }
 
 export const api = {
-  shift: () => request<ShiftSummary>(base),
-  stop: (id: string) => request<StopDetail>(stopPath(id)),
-  suggest: (id: string) => request<Suggestion>(`${stopPath(id)}/suggestion`, 'POST'),
-  decide: (id: string, category: Category) => request<unknown>(`${stopPath(id)}/decision`, 'PUT', { category }),
-  startRun: () => request<RunSnapshot>('/api/runs/start', 'POST'),
+  shifts: () => request<ShiftChoice[]>('/api/shifts'),
+  shift: (shift: ShiftChoice) => request<ShiftSummary>(shiftPath(shift)),
+  stop: (shift: ShiftChoice, id: string) => request<StopDetail>(stopPath(shift, id)),
+  suggest: (shift: ShiftChoice, id: string, reuse = false) => request<Suggestion>(`${stopPath(shift, id)}/suggestion${reuse ? '?reuse=true' : ''}`, 'POST'),
+  decide: (shift: ShiftChoice, id: string, category: Category) => request<unknown>(`${stopPath(shift, id)}/decision`, 'PUT', { category }),
+  startRun: (shift: ShiftChoice) => request<RunSnapshot>('/api/runs/start', 'POST', shift),
+  runOptions: () => request<ShiftChoice[]>('/api/runs/options'),
   latestRun: async () => {
     const result = await request<RunSnapshot | { snapshot: RunSnapshot | null } | null>('/api/runs/latest')
     return result && 'snapshot' in result ? result.snapshot : result

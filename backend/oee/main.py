@@ -1,5 +1,6 @@
 import asyncio
 import os
+from pathlib import Path
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, HTTPException
@@ -7,10 +8,12 @@ from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
-from oee.api import classifier, event, run, shift
+from oee.api import classifier, event, report, run, shift
 from oee.api.schemas import ApiAlive, ApiReady, error
 from oee.config import get_settings
-from oee.data.repository import import_s01
+from oee.data.csv_import import load_shift, read_rows
+from oee.data.repository import import_s01, store_shift
+from oee.domain.shift import ShiftHeader
 from oee.db import get_engine
 from oee.replay.diagnostics import DiagnosticWorker
 from oee.replay.worker import ReplayWorker
@@ -20,6 +23,10 @@ from oee.replay.worker import ReplayWorker
 async def lifespan(_: FastAPI):
     with Session(get_engine()) as session:
         import_s01(session, get_settings().data_dir)
+        if advanced := os.getenv("ADVANCED_DATA_DIR"):
+            directory = Path(advanced)
+            for shift_header in read_rows(directory / "shifts.csv", ShiftHeader):
+                store_shift(session, load_shift(directory, shift_header))
         session.commit()
     stopping = asyncio.Event()
     tasks = []
@@ -36,13 +43,14 @@ async def lifespan(_: FastAPI):
 app = FastAPI(
     title="ShiftPulse OEE",
     version="0.1.0",
-    description="API демонстрационной смены S01 станка TPA-01. Для первого запроса используйте "
+    description="API смен S01–S10 станков TPA-01 и TPA-02. Для первого запроса используйте "
     "GET /api/shifts/TPA-01/S01. Идентификатор первого простоя — S01-D0.",
     openapi_url="/api/openapi.json",
     docs_url=None,
     redoc_url=None,
     openapi_tags=[
         {"name": "Смена", "description": "Импорт, выпуск, OEE, интервалы и решение мастера."},
+        {"name": "Отчёты", "description": "Сводные показатели производства за период по всем станкам."},
         {"name": "Классификация", "description": "Подсказка причины остановки по записям двух источников."},
         {"name": "Прогоны", "description": "Состояние эмулятора и лента полученных событий."},
         {"name": "Состояние сервиса", "description": "Готовность API и базы данных."},
@@ -51,7 +59,7 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
-for router in (shift.router, classifier.router, event.router, run.router):
+for router in (shift.router, classifier.router, event.router, run.router, report.router):
     app.include_router(router)
 
 

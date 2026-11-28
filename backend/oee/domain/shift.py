@@ -7,7 +7,7 @@ MACHINE_ID = "TPA-01"
 SHIFT_ID = "S01"
 
 Category = Literal["breakdown", "changeover", "material", "other"]
-MachineState = Literal["RUN", "STOP", "BREAK"]
+MachineState = Literal["RUN", "STOP", "BREAK", "NO_SIGNAL"]
 CATEGORIES = ("breakdown", "changeover", "material", "other", "unclassified")
 NonEmptyText = Annotated[str, Field(min_length=1)]
 PositiveInteger = Annotated[int, Field(gt=0)]
@@ -77,7 +77,7 @@ class Note(TimeRange):
 
 
 class Quality(ShiftRow):
-    scope: Literal["whole_shift"]
+    scope: Literal["whole_shift", "observed_cycles_only"]
     produced: NonnegativeInteger
     rejected: NonnegativeInteger
 
@@ -88,13 +88,16 @@ class Quality(ShiftRow):
         return self
 
 
-class ShiftData(BaseModel):
+class ShiftProduction(BaseModel):
     shift: ShiftHeader
     intervals: list[Interval]
+    quality: Quality
+
+
+class ShiftData(ShiftProduction):
     cycles: list[Cycle]
     messages: list[Message]
     notes: list[Note]
-    quality: Quality
     planned_breaks: list[TimeRange]
 
 
@@ -135,11 +138,13 @@ def stop_detail(
     }
 
 
-def summarize(data: ShiftData, reviews: dict[str, tuple[dict | None, Category | None]]) -> dict:
+def summarize(data: ShiftProduction, reviews: dict[str, tuple[dict | None, Category | None]]) -> dict:
     run_seconds = sum(interval.seconds for interval in data.intervals if interval.state == "RUN")
     downtime_seconds = sum(interval.seconds for interval in data.intervals if interval.state == "STOP")
     good = data.quality.produced - data.quality.rejected
-    availability = run_seconds / data.shift.planned_seconds
+    missing_seconds = sum(row.seconds for row in data.intervals if row.state == "NO_SIGNAL")
+    observed_planned = data.shift.planned_seconds - missing_seconds
+    availability = run_seconds / observed_planned if observed_planned else 0.0
     ideal_seconds = data.quality.produced * data.shift.ideal_cycle_s / data.shift.active_cavities
     performance = ideal_seconds / run_seconds if run_seconds else 0.0
     quality = good / data.quality.produced if data.quality.produced else 0.0
@@ -166,6 +171,9 @@ def summarize(data: ShiftData, reviews: dict[str, tuple[dict | None, Category | 
 
     return {
         **data.shift.model_dump(mode="json"),
+        "missing_seconds": missing_seconds,
+        "coverage": 1 - missing_seconds / data.shift.seconds,
+        "quality_scope": data.quality.scope,
         "run_seconds": run_seconds,
         "downtime_seconds": downtime_seconds,
         "produced": data.quality.produced,

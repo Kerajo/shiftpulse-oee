@@ -3,6 +3,7 @@ const { execFile } = require('node:child_process')
 const { resolve } = require('node:path')
 const { parseArgs, promisify } = require('node:util')
 const { chromium } = require('playwright-core')
+const { checkShiftReport } = require('./shift-report.cjs')
 
 const { values } = parseArgs({ options: { project: { type: 'string' } } })
 const composeProject = values.project ?? process.env.COMPOSE_PROJECT_NAME
@@ -28,6 +29,7 @@ async function requestReason(page, record, category, message, note) {
   const card = page.getByRole('region', { name: /^Остановка / })
   await card.getByText(message, { exact: true }).waitFor()
   await card.getByText(note, { exact: true }).waitFor()
+  await card.getByRole('button', { name: 'Сравниваем записи…' }).waitFor({ state: 'hidden' })
   const action = card.getByRole('button', { name: /Предложить причину|Повторить разбор/ })
   if (!await action.isVisible()) await card.getByText('Подробности разбора', { exact: true }).click()
   const [suggestion, refreshed] = await Promise.all([
@@ -39,7 +41,7 @@ async function requestReason(page, record, category, message, note) {
   const pendingMinutes = pending.reduce((minutes, stop) => minutes + stop.duration_seconds / 60, 0)
   assert.equal(summary.minutes_by_category.unclassified, pendingMinutes)
   if (pending.length) {
-    await page.getByRole('button', { name: 'Разобрать остановку' }).waitFor()
+    assert.equal(await page.getByRole('button', { name: 'Разобрать остановку' }).count(), 0)
     const progress = await page.locator('.review-progress').innerText()
     assert.ok(progress.includes(pending.length + ' останов') && progress.includes(pendingMinutes + ' мин'))
   }
@@ -211,15 +213,14 @@ async function checkAmbiguousAndFailedSuggestions(page, origin) {
   await page.route(url, route => route.fulfill({ json: {
     ...detail, decision: null, suggestion: null, notes: [{ ...detail.notes[0], comment: note }],
   } }), { times: 1 })
-  await page.goto(origin + '/?stop=' + record)
-  const card = page.getByRole('region', { name: /^Остановка 09:40/ })
-  await card.getByText(note, { exact: true }).waitFor()
   const clarification = {
     status: 'ok', category: null, needs_clarification: true, provider: 'openai', model: 'qa-fixture-model',
     explanation: 'Станок зарегистрировал падение давления, а мастер указал ожидание сырья.',
   }
-  await page.route(url + '/suggestion', route => route.fulfill({ json: clarification }), { times: 1 })
-  await card.getByRole('button', { name: 'Предложить причину', exact: true }).click()
+  await page.route(url + '/suggestion?reuse=true', route => route.fulfill({ json: clarification }), { times: 1 })
+  await page.goto(origin + '/?stop=' + record)
+  const card = page.getByRole('region', { name: /^Остановка 09:40/ })
+  await card.getByText(note, { exact: true }).waitFor()
   await card.getByText('Нужно уточнение', { exact: true }).waitFor()
   await card.getByText(/Что помешало возобновить работу станка до 10:10\?/).waitFor()
   await card.getByRole('button', { name: 'Выбрать вручную', exact: true }).waitFor()
@@ -287,7 +288,20 @@ async function reviewShift(page, origin) {
   const [expandedHeight, ...expandedNeighbors] = await heights()
   assert.ok(expandedHeight > closedHeight)
   assert.deepEqual(expandedNeighbors, neighborHeights, 'Opening OEE formulas resized a neighboring KPI')
-  await formulas.click()
+  const collapse = await formulas.evaluate(async button => {
+    const panel = document.getElementById(button.getAttribute('aria-controls'))
+    const expanded = panel.offsetHeight
+    button.click()
+    await new Promise(requestAnimationFrame)
+    const transition = panel.getAnimations().find(animation => animation.transitionProperty === 'grid-template-rows')
+    if (!transition) throw new Error('Missing formula collapse transition')
+    transition.currentTime = transition.effect.getComputedTiming().duration / 2
+    const middle = panel.offsetHeight
+    await transition.finished
+    return { expanded, middle, closed: panel.offsetHeight }
+  })
+  assert.ok(collapse.expanded > collapse.middle && collapse.middle > 0 && collapse.closed === 0,
+    'Formula cards should remain in the panel while it collapses')
 
   await page.getByRole('button', { name: /^Простой 14:00/ }).press('Enter')
   const model = await requestReason(page, 'S01-D2', 'material', 'Нижний уровень в бункере',
@@ -311,7 +325,7 @@ async function reviewShift(page, origin) {
   assert.equal(persisted.oee, summary.oee)
   await page.getByText('Все остановки разобраны', { exact: true }).waitFor()
   const card = page.getByRole('region', { name: /^Остановка 09:40/ })
-  await card.getByText(/Подтверждённая причина\s*—\s*иное/i).waitFor()
+  await card.getByRole('heading', { name: /Иное\s*Подтверждено/i }).waitFor()
   const priorSuggestion = card.getByText(/Подсказка по записям\s*—\s*поломка/i)
   await checkReviewToggle(card, priorSuggestion)
   const switching = await captureStopMotion(page, async () => {
@@ -356,7 +370,7 @@ async function checkLiveUpdatesStayStill(page) {
       await new Promise(requestAnimationFrame)
       for (const animation of document.getAnimations()) {
         const target = animation.effect?.target
-        if (target?.closest('.run-metrics, .efficiency-strip, .feed-scroll tbody') &&
+        if (target?.closest('.run-metrics, .replay-overview, .feed-scroll tbody') &&
           animation.effect.getKeyframes().some(frame => 'backgroundColor' in frame || 'background' in frame)) {
           colored.add(target.tagName)
         }
@@ -468,7 +482,7 @@ async function checkStopFeed(page, origin, runId, overviewAppearance) {
     const select = journal.getByRole('button', { name: new RegExp('^' + start) })
     await select.press('Enter')
     const card = page.getByRole('region', { name: new RegExp('^Остановка ' + start) })
-    await card.getByRole('heading', { name: /^Вероятная причина/ }).waitFor()
+    await card.getByRole('heading', { name: /Вероятная причина$/ }).waitFor()
     assert.equal(await select.getAttribute('aria-pressed'), 'true')
     assert.equal(await card.locator('h2').evaluate(heading => heading === document.activeElement), true)
     await card.locator('.source-entry').filter({ hasText: message }).getByText(time, { exact: true }).waitFor()
@@ -539,10 +553,12 @@ async function checkDelayedAnalysis(browser, origin, final) {
     await card.locator('.sources').getByText(machine.text, { exact: true }).waitFor()
     assert.equal(await card.locator('.source-entry').count(), 1)
     assert.doesNotMatch(await card.innerText(), /10:10|14:00|Устранили течь|гранулу подвезли|вероятная причина/i)
-    const metrics = page.locator('dl[aria-label="Эффективность за прошедшую часть смены"]')
+    const metrics = page.locator('.replay-overview .factors')
     await metrics.getByText(/^95,24\s*%$/).waitFor()
     await metrics.getByText(/^90\s*%$/).waitFor()
-    assert.equal(await page.locator('.final-counts').count(), 0)
+    assert.equal(await page.locator('.replay-overview .gauge-value').textContent(), '—')
+    const pendingCounts = await page.locator('.replay-overview .output-totals dd').allTextContents()
+    assert.deepEqual(pendingCounts.map(value => value.trim()), ['—', '—', '—'])
 
     // Keep the incoming journal row and the selected detail visible in the same viewport.
     await page.setViewportSize({ width: 1440, height: 960 })
@@ -574,7 +590,10 @@ async function checkDelayedAnalysis(browser, origin, final) {
     await card.locator('.sources').getByText('Нижний уровень в бункере', { exact: true }).waitFor()
     await metrics.getByText(/^88,89\s*%$/).waitFor()
     await metrics.getByText(/^90\s*%$/).waitFor()
-    await page.locator('.final-counts').getByText(/^76\s*%$/).waitFor()
+    await page.locator('.replay-overview .gauge-value').filter({ hasText: /^76\s*%$/ }).waitFor()
+    await metrics.getByText(/^95\s*%$/).waitFor()
+    await page.locator('.plan-panel .metric-reading').filter({ hasText: /^91,2\s*%$/ }).waitFor()
+    assert.equal(await page.getByRole('region', { name: 'Хронология смены' }).getByRole('button').count(), 2)
     const delayed = final.diagnostics.find(event => event.type === 'analysis_result' && event.stop_id === 'S01-D2')
     diagnostics = [...diagnostics, { ...delayed, text: 'QA_INTERNAL_ERROR', suggestion: {
       status: 'error', category: null, needs_clarification: false, explanation: 'QA_INTERNAL_ERROR',
@@ -684,7 +703,7 @@ async function watchReplay(page, origin, model) {
   assert.deepEqual(final.events.map(event => event.seq), Array.from({ length: 728 }, (_, index) => index + 1))
   assert.equal(final.events.at(-1).type, 'shift_finished')
   assert.equal(await page.getByRole('progressbar').getAttribute('aria-valuenow'), '100')
-  assert.deepEqual(await checkStateKey(page, '.progress-track', '.track-key'), shiftFills)
+  assert.deepEqual(await checkStateKey(page, '.timeline', '.legend'), shiftFills)
   await page.getByText(/^1\s440\s*шт\.$/).first().waitFor()
   const feed = page.locator('.feed-scroll')
   const filters = page.getByRole('group', { name: 'Тип событий' })
@@ -718,6 +737,7 @@ async function main() {
   assert.match(address, /^127\.0\.0\.1:\d+$/, 'Expected a local web service for the test stack.')
   const browser = await chromium.launch({ channel: process.env.OEE_BROWSER_CHANNEL || undefined })
   try {
+    await checkShiftReport(browser, 'http://' + address)
     const page = await browser.newPage({ viewport: { width: 1440, height: 960 }, locale: 'ru-RU', reducedMotion: 'no-preference' })
     const errors = []
     page.on('pageerror', error => errors.push(error.message))

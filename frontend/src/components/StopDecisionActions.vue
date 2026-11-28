@@ -84,6 +84,6 @@ function saveEdit(category: Category) {
     <p v-if="error && !edit" role="alert" class="text-error">{{ error }}</p>
     <p v-if="saved" role="status" class="text-success">Решение сохранено.</p>
   </div>
-  <ReasonDialog :open="edit" :start="detail.start" :end="detail.end" :current="decision"
+  <ReasonDialog :open="edit" :stop="detail" :current="decision"
     :saving="saving" :error="submittedEdit ? error : null" @close="closeEdit" @save="saveEdit" />
 </template>

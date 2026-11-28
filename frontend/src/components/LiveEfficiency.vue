@@ -22,6 +22,7 @@ const performanceText = computed(() => props.performance === null ? null : perce
 .efficiency-strip dl, .efficiency-strip dl > div { display: flex; align-items: baseline; flex-wrap: wrap; }
 .efficiency-strip dl { gap: 4px 18px; }
 .efficiency-strip dl > div { gap: 6px; }
-.efficiency-strip dt, .efficiency-strip p { font-size: var(--text-label); color: var(--muted); }
+.efficiency-strip dt { font-size: var(--text-body); color: var(--muted); }
+.efficiency-strip p { font-size: var(--text-label); color: var(--muted); }
 .efficiency-strip dd { min-inline-size: 7ch; font-size: var(--text-body); font-weight: 600; font-variant-numeric: tabular-nums; }
 </style>

@@ -10,7 +10,10 @@ from oee.domain.shift import Category, Interval, ShiftData, Suggestion, stop_det
 
 
 def import_s01(session: Session, data_dir: Path) -> dict:
-    data = load_s01(data_dir)
+    return store_shift(session, load_s01(data_dir))
+
+
+def store_shift(session: Session, data: ShiftData) -> dict:
     machine_id, shift_id = data.shift.machine_id, data.shift.shift_id
     source = data.model_dump(mode="json")
     statement = insert(ShiftRecord).values(

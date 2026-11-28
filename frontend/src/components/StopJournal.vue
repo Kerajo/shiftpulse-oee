@@ -1,10 +1,12 @@
 <script lang="ts">
+import type { Category } from '../api'
 export interface StopJournalRow {
   id: string
   start: string
   end?: string | null
   durationSeconds?: number | null
-  cause: string
+  category?: Category
+  cause?: string
   status?: string
 }
 </script>
@@ -14,6 +16,7 @@ import { minutes, range, time } from '../format'
 import { arrivalsOnly } from '../motion'
 import JournalPanel from './JournalPanel.vue'
 import UiIcon from './UiIcon.vue'
+import ReasonLabel from './ReasonLabel.vue'
 
 defineProps<{
   headingId: string
@@ -45,8 +48,10 @@ const emit = defineEmits<{ select: [id: string] }>()
           </td>
           <td class="stop-minutes-cell">{{ row.durationSeconds == null ? '—' : minutes(row.durationSeconds) }}</td>
           <td v-auto-animate="arrivalsOnly">
-            <div :key="row.cause + '/' + (row.status ?? '')">
-              {{ row.cause }}<small v-if="row.status">{{ row.status }}</small>
+            <div :key="(row.category ?? row.cause) + '/' + (row.status ?? '')">
+              <ReasonLabel v-if="row.category" :category="row.category" />
+              <template v-else>{{ row.cause }}</template>
+              <small v-if="row.status">{{ row.status }}</small>
             </div>
           </td>
           <td><UiIcon name="arrow" /></td>

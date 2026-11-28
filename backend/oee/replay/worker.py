@@ -1,4 +1,4 @@
-"""Advance browser-started S01 replays from their persisted clock and event cursor."""
+"""Advance browser-started replays from their persisted clock and event cursor."""
 
 import asyncio
 import logging
@@ -11,11 +11,12 @@ from sqlalchemy import Engine, select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
-from oee.data.models import ReplayRun
+from oee.data.models import ReplayRun, ShiftRecord
 from oee.data.repository import get_shift_data
+from oee.domain.shift import MACHINE_ID, SHIFT_ID
 from oee.domain.events import ReplayEventBody
 from oee.replay.diagnostics import initialize_diagnostics, utc
-from oee.replay.repository import ReplayShiftNotFound, accept_event, snapshot
+from oee.replay.repository import ReplayConflict, ReplayShiftNotFound, accept_event, snapshot
 from oee.replay.schedule import INITIAL_DISPLAY_SECONDS, build_events
 
 logger = logging.getLogger(__name__)
@@ -23,24 +24,36 @@ logger = logging.getLogger(__name__)
 
 def active_web_run():
     return select(ReplayRun).where(
-        ReplayRun.machine_id == "TPA-01", ReplayRun.shift_id == "S01",
         ReplayRun.web_speed.is_not(None), ReplayRun.finished.is_(False),
     )
 
 
-def start_web_replay(session: Session, speed: float) -> dict:
-    # Serialize concurrent starts before any progress is visible to a browser.
-    shift = get_shift_data(session, "TPA-01", "S01", lock=True)
-    if shift is None:
+def first_shift_finished(session: Session) -> bool:
+    return session.scalar(select(ReplayRun.run_id).where(
+        ReplayRun.machine_id == MACHINE_ID, ReplayRun.shift_id == SHIFT_ID, ReplayRun.finished.is_(True),
+    ).limit(1)) is not None
+
+
+def start_web_replay(session: Session, speed: float, machine_id: str = MACHINE_ID, shift_id: str = SHIFT_ID) -> dict:
+    # A common row lock serializes starts even when two tabs request different shifts.
+    if session.get(ShiftRecord, (MACHINE_ID, SHIFT_ID), with_for_update=True) is None:
         raise ReplayShiftNotFound("Смена S01 не загружена.")
     run = session.scalar(active_web_run())
-    if run is None:
-        run_id = str(uuid4())
-        first = build_events(shift, run_id)[0]
-        accept_event(session, first)
-        run = session.get(ReplayRun, run_id)
-        run.web_speed = speed
-        initialize_diagnostics(session, run, shift)
+    if run is not None:
+        if (run.machine_id, run.shift_id) != (machine_id, shift_id):
+            raise ReplayConflict(f"Сейчас идёт смена {run.shift_id}. Дождитесь завершения.")
+        return snapshot(run)
+    if (machine_id, shift_id) != (MACHINE_ID, SHIFT_ID) and not first_shift_finished(session):
+        raise ReplayConflict("Сначала завершите демонстрацию S01.")
+    shift = get_shift_data(session, machine_id, shift_id)
+    if shift is None:
+        raise ReplayShiftNotFound("Выбранная смена не загружена.")
+    run_id = str(uuid4())
+    first = build_events(shift, run_id)[0]
+    accept_event(session, first)
+    run = session.get(ReplayRun, run_id)
+    run.web_speed = speed
+    initialize_diagnostics(session, run, shift)
     return snapshot(run)
 
 

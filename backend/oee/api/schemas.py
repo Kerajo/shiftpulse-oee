@@ -78,6 +78,9 @@ class CategoryMinutes(BaseModel):
 
 
 class ShiftSummary(ShiftHeader):
+    missing_seconds: float
+    coverage: float = Field(description="Доля всей смены с известным состоянием станка.")
+    quality_scope: Literal["whole_shift", "observed_cycles_only"]
     run_seconds: float
     downtime_seconds: float
     produced: int
@@ -91,6 +94,11 @@ class ShiftSummary(ShiftHeader):
     intervals: list[TimelineInterval]
     stops: list[StopSummary]
     minutes_by_category: CategoryMinutes
+
+
+class ShiftChoice(BaseModel):
+    machine_id: str = Field(min_length=1, max_length=100)
+    shift_id: str = Field(min_length=1, max_length=100)
 
 
 class RunSnapshot(BaseModel):

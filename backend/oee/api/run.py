@@ -2,25 +2,35 @@ import os
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Query
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from oee.api.schemas import RunSnapshot, RunUpdates, error
+from oee.api.schemas import RunSnapshot, RunUpdates, ShiftChoice, error
+from oee.data.models import ShiftRecord
+from oee.domain.shift import MACHINE_ID, SHIFT_ID
 from oee.db import get_session
-from oee.replay.repository import ReplayShiftNotFound, latest_run, run_updates
-from oee.replay.worker import configured_speed, start_web_replay
+from oee.replay.repository import ReplayConflict, ReplayShiftNotFound, latest_run, run_updates
+from oee.replay.worker import configured_speed, first_shift_finished, start_web_replay
 
 router = APIRouter(tags=["Прогоны"])
 DatabaseSession = Annotated[Session, Depends(get_session)]
 
 
+@router.get("/api/runs/options", response_model=list[ShiftChoice], summary="Доступные смены для запуска")
+def run_options(session: DatabaseSession) -> list:
+    query = select(ShiftRecord.machine_id, ShiftRecord.shift_id).order_by(ShiftRecord.shift_id, ShiftRecord.machine_id)
+    if not first_shift_finished(session):
+        query = query.where(ShiftRecord.machine_id == MACHINE_ID, ShiftRecord.shift_id == SHIFT_ID)
+    return [dict(row) for row in session.execute(query).mappings()]
+
+
 @router.post(
-    "/api/runs/start", response_model=RunSnapshot, summary="Запустить демонстрацию смены S01",
-    description="Возвращает первый снимок или уже начатый веб-прогон. Сервер воспроизводит S01 и разбирает "
-    "остановки настроенным классификатором, когда поступили исходные записи. Закрытие вкладки сохраняет ход прогона.",
+    "/api/runs/start", response_model=RunSnapshot, summary="Запустить демонстрацию выбранной смены",
+    description="Первый прогон — S01. После его завершения можно выбрать смену из /api/runs/options. Без тела запроса запускается S01.",
     responses={404: error("Режим demo выключен или смена не загружена."),
-               503: error("Некорректная настройка скорости эмулятора.")},
+               409: error("Сначала завершите текущий прогон или S01."), 503: error("Некорректная настройка скорости эмулятора.")},
 )
-def start_run(session: DatabaseSession) -> dict:
+def start_run(session: DatabaseSession, choice: ShiftChoice | None = None) -> dict:
     if os.getenv("OEE_MODE") != "demo":
         raise HTTPException(404, "Демонстрация отключена.")
     try:
@@ -28,7 +38,9 @@ def start_run(session: DatabaseSession) -> dict:
     except ValueError as exc:
         raise HTTPException(503, str(exc)) from exc
     try:
-        result = start_web_replay(session, speed)
+        result = start_web_replay(session, speed, choice.machine_id, choice.shift_id) if choice else start_web_replay(session, speed)
+    except ReplayConflict as exc:
+        raise HTTPException(409, str(exc)) from exc
     except ReplayShiftNotFound as exc:
         raise HTTPException(404, str(exc)) from exc
     session.commit()

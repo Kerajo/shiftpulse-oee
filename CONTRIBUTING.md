@@ -28,7 +28,7 @@ docker compose --profile demo run --rm -e REPLAY_SPEED=4800 replay
 python scripts/verify_demo.py --replay
 ```
 
-В [GitHub Actions](.github/workflows/ci.yml) сборка Compose, тесты и сквозная проверка запускаются на `push` и `pull_request`. Локальные значения окружения и секреты хранятся в `.env` и `.secrets/`. В Git входят их образец `.env.example` и семь синтетических CSV S01.
+В [GitHub Actions](.github/workflows/ci.yml) сборка Compose, тесты и сквозная проверка запускаются на `push` и `pull_request`. Локальные значения окружения и секреты хранятся в `.env` и `.secrets/`. В Git входят образец `.env.example` и синтетические CSV из `data/basic/S01` и `data/advanced`.
 
 ## Проверка интерфейса в Chromium
 

@@ -1,4 +1,4 @@
-import { categoryLabels, type StopDetail } from './api'
+import type { StopDetail } from './api'
 import { displayExplanation, minutes, time } from './format'
 import type { StopSummary } from './components/StopDetailPanel.vue'
 
@@ -7,7 +7,8 @@ function overviewSummary(detail: StopDetail, explanation: string): StopSummary {
   const proposed = suggestion?.category
   if (decision) return {
     state: 'confirmed',
-    heading: 'Подтверждённая причина — ' + categoryLabels[decision].toLowerCase(),
+    heading: 'Подтверждено',
+    category: decision,
     explanation: suggestion?.status === 'ok' && decision === proposed
       ? explanation : undefined,
     description: `В сводке учтено ${minutes(detail.duration_seconds)} мин по вашему решению.`,
@@ -25,7 +26,8 @@ function overviewSummary(detail: StopDetail, explanation: string): StopSummary {
   }
   if (proposed) return {
     state: 'proposed',
-    heading: 'Вероятная причина — ' + categoryLabels[proposed].toLowerCase(),
+    heading: 'Вероятная причина',
+    category: proposed,
     explanation,
   }
   return {
