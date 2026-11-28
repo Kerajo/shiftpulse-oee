@@ -558,7 +558,8 @@ async function checkDelayedAnalysis(browser, origin, final) {
     await metrics.getByText(/^90\s*%$/).waitFor()
     assert.equal(await page.locator('.replay-overview .gauge-value').textContent(), '—')
     const pendingCounts = await page.locator('.replay-overview .output-totals dd').allTextContents()
-    assert.deepEqual(pendingCounts.map(value => value.trim()), ['—', '—', '—'])
+    assert.deepEqual(pendingCounts.map(value => value.trim()), ['—', '—'])
+    assert.equal(await page.locator('.replay-overview .output-composition i, .replay-overview .plan-balance').count(), 0)
 
     // Keep the incoming journal row and the selected detail visible in the same viewport.
     await page.setViewportSize({ width: 1440, height: 960 })

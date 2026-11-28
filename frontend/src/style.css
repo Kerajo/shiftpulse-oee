@@ -113,7 +113,8 @@ main:focus { outline: none; }
 .review-progress { display: flex; align-items: center; flex-wrap: wrap; justify-content: flex-end; gap: 9px 13px; text-align: end; }
 .review-progress > span { display: grid; gap: 2px; color: var(--muted); font-size: var(--text-label); }
 .review-progress strong { font-size: 1rem; color: var(--ink); }
-.review-progress .review-complete { display: inline-flex; align-items: center; gap: 6px; color: var(--positive); }
+.review-progress > span { padding: 5px 10px; border-radius: 8px; background: #fbf0dd; }
+.review-progress .review-complete { display: inline-flex; align-items: center; gap: 6px; color: var(--positive); background: #e9f2eb; font-weight: 550; }
 .demo-provenance { margin-top: var(--panel-gap); padding: 6px 14px; border: 1px solid var(--line); border-radius: 12px; background: #fff; color: var(--muted); }
 .demo-provenance .disclosure-toggle { min-height: 32px; padding-block: 5px; color: var(--ink); }
 .demo-provenance dl { display: flex; flex-wrap: wrap; gap: 8px 32px; margin: 5px 0 9px; }

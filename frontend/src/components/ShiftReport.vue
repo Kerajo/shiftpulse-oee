@@ -2,7 +2,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { ChevronRight, RadioTower } from '@lucide/vue'
 import { reportOverviewUrl } from '../api'
-import { date, minutes, percent, range } from '../format'
+import { date, duration, minutes, percent, range } from '../format'
 import { getShiftReport, type ShiftReportData } from '../reportApi'
 import PeriodCalculations from './PeriodCalculations.vue'
 import DisclosurePanel from './DisclosurePanel.vue'
@@ -75,11 +75,6 @@ const comparisonRates = [
   { key: 'oee', label: 'OEE' },
   { key: 'plan_ratio', label: 'Выполнение плана' },
 ] as const
-function duration(seconds: number) {
-  const hours = Math.floor(seconds / 3600)
-  const rest = seconds % 3600
-  return hours ? hours + ' ч' + (rest ? ' ' + minutes(rest) + ' мин' : '') : minutes(rest) + ' мин'
-}
 
 function syncUrl() {
   const url = new URL(location.href)

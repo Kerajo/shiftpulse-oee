@@ -34,7 +34,7 @@ function percentageOfTrack(value: number) {
 </script>
 
 <template>
-  <div class="overview" :class="{ 'replay-overview': replay || period, 'period-overview': period }">
+  <div class="overview shift-overview" :class="{ 'replay-overview': replay || period, 'period-overview': period }">
     <p v-if="!live && 'missing_seconds' in shift && shift.missing_seconds" class="coverage-note">Без связи {{ minutes(shift.missing_seconds) }} мин.
       Покрытие смены — {{ percent(shift.coverage) }}.
       Выпуск, выполнение плана и OEE показаны по зарегистрированным данным.</p>
@@ -60,6 +60,7 @@ function percentageOfTrack(value: number) {
           <dl v-auto-animate class="factors">
             <div v-for="factor in factors" :key="factor.label">
               <dt>{{ factor.label }}</dt><dd>{{ factor.value === null ? '—' : percent(factor.value) }}</dd>
+              <span class="factor-track" aria-hidden="true"><i v-if="factor.value !== null" :style="{ inlineSize: percentageOfTrack(factor.value) + '%' }" /></span>
             </div>
           </dl>
         </div>
@@ -119,6 +120,7 @@ function percentageOfTrack(value: number) {
         </div>
         <p v-if="live && shift.target_good" class="plan-quantity">Цель — <b>{{ number(shift.target_good) }} годных шт.</b> Итог после ОТК.</p>
         <p v-else-if="!live" class="plan-quantity"><b>{{ number(shift.good) }}</b> годных<span v-if="planRatio !== null"> из <b>{{ number(shift.target_good) }}</b> шт.</span></p>
+        <p v-if="planRatio !== null" class="plan-balance">{{ shift.shortfall < 0 ? 'Сверх плана' : 'До плана' }} <b>{{ number(Math.abs(shift.shortfall)) }} шт.</b></p>
       </section>
 
       <section class="metric output-panel" aria-labelledby="output-heading">
@@ -126,10 +128,10 @@ function percentageOfTrack(value: number) {
           <h2 id="output-heading">{{ period ? 'Выпуск за период' : 'Выпуск за смену' }}</h2>
           <p class="metric-reading">{{ number(live?.produced ?? shift.produced) }}<small>шт.</small></p>
         </div>
+        <div v-if="live || shift.produced" class="output-composition" :class="{ 'awaiting-quality': live }" aria-hidden="true"><i v-if="!live" :style="{ inlineSize: percentageOfTrack(shift.good / shift.produced) + '%' }" /></div>
         <dl v-auto-animate class="output-totals">
-          <div v-if="replay || period"><dt>Годные</dt><dd>{{ live ? '—' : number(shift.good) }} <small v-if="!live">шт.</small></dd></div>
+          <div><dt>Годные</dt><dd>{{ live ? '—' : number(shift.good) }} <small v-if="!live">шт.</small></dd></div>
           <div><dt>Брак</dt><dd>{{ live ? '—' : number(shift.rejected) }} <small v-if="!live">шт.</small></dd></div>
-          <div><dt>{{ !live && shift.shortfall < 0 ? 'Сверх плана' : 'Недовыпуск' }}</dt><dd>{{ live ? '—' : number(Math.abs(shift.shortfall)) }} <small v-if="!live">шт.</small></dd></div>
         </dl>
       </section>
     </div>
@@ -189,6 +191,23 @@ function percentageOfTrack(value: number) {
 .output-totals dt, .output-totals small { color: var(--muted); font-size: var(--text-label, .75rem); font-weight: 450; }
 .output-totals dt, .output-totals dd { line-height: 1.5; }
 .output-totals dd { font-weight: 620; white-space: nowrap; }
+.shift-overview .factors > div { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 3px 8px; }
+.shift-overview .factors { gap: 7px; }
+.shift-overview .factors dd { text-align: end; }
+.factor-track, .output-composition { display: block; overflow: hidden; border-radius: 8px; }
+.factor-track { grid-column: 1 / -1; height: 3px; background: var(--canvas); }
+.factor-track i { display: block; height: 100%; border-radius: inherit; background: #a3aca9; }
+.output-composition { height: var(--rule-height); margin-block: var(--metric-gap); background: var(--stop); }
+.output-composition i { display: block; height: 100%; background: #608773; }
+.output-composition.awaiting-quality { background: var(--line); }
+.shift-overview .output-totals { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; padding: 0; margin: 0; border: 0; }
+.shift-overview .output-totals > div { display: grid; gap: 2px; }
+.shift-overview .output-totals dt { display: inline-flex; align-items: center; gap: 6px; }
+.shift-overview .output-totals dt::before { content: ''; width: 7px; height: 7px; border-radius: 50%; background: #608773; }
+.shift-overview .output-totals > div:nth-child(2) dt::before { background: var(--stop); }
+.shift-overview .output-totals dd { font-size: 1.2rem; line-height: 1.2; }
+.plan-balance { margin-top: 3px; font-size: var(--text-label); color: var(--muted); }
+.plan-balance b { font-weight: 600; color: var(--ink); }
 @media (min-width: 1100px) and (min-height: 830px) {
   .overview { --metric-gap: 11px; --metric-number: 2.5rem; --gauge-width: 164px; }
   .calculation :deep(.disclosure-toggle) { min-height: 36px; }
@@ -230,6 +249,7 @@ function percentageOfTrack(value: number) {
 }
 @container overview (660px < width <= 840px) {
   .output-panel { grid-row: 5; margin-block-start: var(--panel-gap, 12px); }
+  .output-composition { flex: 1; }
 }
 @container overview (max-width: 660px) {
   .overview-grid { gap: 8px; }
@@ -243,6 +263,16 @@ function percentageOfTrack(value: number) {
 @container overview (max-width: 350px) {
   .gauge { width: 98px; }
   .factors > div { flex-wrap: wrap; gap: 0 4px; }
+}
+@container overview (max-width: 425px) {
+  .shift-overview .overview-grid { grid-template-columns: minmax(0, 1fr); }
+  .shift-overview :is(.plan-panel, .output-panel) h2 { min-height: auto; }
+  .shift-overview .output-totals { grid-template-columns: repeat(2, auto); justify-content: start; gap: 26px; }
+}
+@container overview (max-width: 385px) {
+  .shift-overview .efficiency-body { flex-direction: column; align-items: stretch; }
+  .shift-overview .gauge { align-self: center; width: 128px; max-width: 100%; }
+  .shift-overview .factors { max-width: none; }
 }
 @container overview (max-width: 410px) {
   .plan-panel h2, .output-panel h2 { min-height: 2.5em; }

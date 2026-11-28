@@ -13,6 +13,11 @@ const ratio = new Intl.NumberFormat('ru-RU', { style: 'percent', maximumFraction
 export const number = (value: number) => quantity.format(value)
 export const percent = (value: number) => ratio.format(value)
 export const minutes = (seconds: number) => number(seconds / 60)
+export function duration(seconds: number) {
+  const hours = Math.floor(seconds / 3600)
+  const rest = seconds % 3600
+  return hours ? hours + ' ч' + (rest ? ' ' + minutes(rest) + ' мин' : '') : minutes(rest) + ' мин'
+}
 const plantTime = (value: string | number) => new Date(new Date(value).getTime() + 5 * 60 * 60 * 1000)
 export const date = (value: string) => localDate.format(plantTime(value))
 export const time = (value: string | number, seconds = false) => (seconds ? localSeconds : localTime).format(plantTime(value))
