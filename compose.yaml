@@ -1,0 +1,104 @@
+x-api-image: &api-image
+  image: oee-s01-api:demo
+  build:
+    context: ./backend
+
+x-hardened: &hardened
+  read_only: true
+  tmpfs:
+    - /tmp:rw,noexec,nosuid,size=32m
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges:true]
+
+services:
+  db:
+    image: postgres:18-alpine
+    environment:
+      POSTGRES_DB: oee
+      POSTGRES_PASSWORD_FILE: /run/secrets/db_admin_password
+    secrets: [db_admin_password, db_app_password, db_migrate_password]
+    volumes:
+      - postgres:/var/lib/postgresql
+      - ./infra/postgres:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: [CMD-SHELL, 'pg_isready -h 127.0.0.1 -U postgres -d oee']
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  migrate:
+    <<: [*api-image, *hardened]
+    command: [alembic, upgrade, head]
+    environment:
+      DB_USER: oee_migrate
+      DB_PASSWORD_FILE: /run/secrets/db_migrate_password
+    secrets: [db_migrate_password]
+    depends_on:
+      db:
+        condition: service_healthy
+
+  api:
+    <<: [*api-image, *hardened]
+    environment:
+      OEE_MODE: demo
+      DB_USER: oee_app
+      DB_PASSWORD_FILE: /run/secrets/db_app_password
+      REPLAY_TOKEN_FILE: /run/secrets/replay_token
+      DATA_DIR: /data/basic/S01
+      OEE_CLASSIFIER: ${OEE_CLASSIFIER:-local}
+      OEE_OLLAMA_URL: ${OEE_OLLAMA_URL:-http://host.docker.internal:11434}
+      OEE_OLLAMA_MODEL: ${OEE_OLLAMA_MODEL:-qwen3:4b}
+    secrets: [db_app_password, replay_token]
+    volumes:
+      - ./data:/data:ro
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      db:
+        condition: service_healthy
+    healthcheck:
+      test: [CMD, python, -c, 'import urllib.request; urllib.request.urlopen("http://127.0.0.1:8000/api/readyz", timeout=2).close()']
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  web:
+    <<: *hardened
+    build:
+      context: ./frontend
+    image: oee-s01-web:demo
+    ports:
+      - '127.0.0.1:${OEE_WEB_PORT:-8080}:8080'
+    depends_on:
+      api:
+        condition: service_healthy
+
+  replay:
+    <<: [*api-image, *hardened]
+    profiles: [demo]
+    command: [python, -m, oee.replay]
+    environment:
+      OEE_MODE: demo
+      DATA_DIR: /data/basic/S01
+      REPLAY_API_URL: http://api:8000/events
+      REPLAY_TOKEN_FILE: /run/secrets/replay_token
+      REPLAY_SPEED: ${REPLAY_SPEED:-240}
+    secrets: [replay_token]
+    volumes:
+      - ./data:/data:ro
+    depends_on:
+      api:
+        condition: service_healthy
+
+volumes:
+  postgres:
+
+secrets:
+  db_admin_password:
+    file: ./.secrets/db-admin-password
+  db_app_password:
+    file: ./.secrets/db-app-password
+  db_migrate_password:
+    file: ./.secrets/db-migrate-password
+  replay_token:
+    file: ./.secrets/replay-token

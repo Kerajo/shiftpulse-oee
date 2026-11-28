@@ -1,0 +1,25 @@
+.env
+.env.*
+!.env.example
+.secrets/
+.venv/
+node_modules/
+dist/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+test-results/
+playwright-report/
+
+# В репозиторий входят только семь CSV из демонстрационного пакета S01.
+/data/**
+!/data/basic/
+!/data/basic/S01/
+!/data/basic/S01/cycles.csv
+!/data/basic/S01/messages.csv
+!/data/basic/S01/notes.csv
+!/data/basic/S01/planned_breaks.csv
+!/data/basic/S01/quality.csv
+!/data/basic/S01/shifts.csv
+!/data/basic/S01/states.csv

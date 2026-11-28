@@ -1,0 +1,41 @@
+name: Проверка OEE S01
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  demo:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - name: Собрать и запустить Compose
+        shell: pwsh
+        run: |
+          ./scripts/start-demo.ps1 -Detached
+          for ($attempt=0; $attempt -lt 60; $attempt++) {
+            $status = curl --silent --output /dev/null --write-out '%{http_code}' http://127.0.0.1:8080/api/readyz
+            if ($status -eq '200') { exit 0 }
+            Start-Sleep -Seconds 2
+          }
+          throw 'OEE did not become ready'
+      - name: Тесты бэкенда
+        run: docker compose exec -T api python -m pytest -q -p no:cacheprovider
+      - name: Основной сценарий и закрытые маршруты
+        run: |
+          python scripts/verify_demo.py --decisions
+          python scripts/security/check_demo_http.py --base-url http://127.0.0.1:8080
+      - name: Прогон эмулятора
+        run: |
+          docker compose --profile demo run --rm -e REPLAY_SPEED=4800 replay
+          python scripts/verify_demo.py --persisted --replay
+      - name: Диагностика
+        if: failure()
+        run: docker compose logs --no-color --tail 80
+      - name: Остановить контейнеры
+        if: always()
+        run: docker compose stop
