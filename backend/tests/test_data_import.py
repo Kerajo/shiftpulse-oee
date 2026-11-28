@@ -8,9 +8,10 @@ from sqlalchemy.orm import Session
 from oee.data.csv_import import DataImportError, load_s01
 from oee.data.models import Base, ReplayRun
 from oee.data.repository import get_stop_detail, import_s01, save_decision, save_suggestion
-from oee.domain.shift import stop_detail, summarize
+from oee.domain.shift import Suggestion, stop_detail, summarize
+from oee.replay import diagnostics
 from oee.replay.repository import ReplayConflict, accept_event, run_updates
-from oee.replay.schedule import build_events
+from oee.replay.schedule import INITIAL_DISPLAY_SECONDS, build_events
 from oee.replay.worker import ReplayWorker, start_web_replay
 
 DAY = "2026-11-01"
@@ -213,6 +214,92 @@ def test_web_replay_reuses_active_run_and_resumes_from_saved_cursor(s01_dir: Pat
     engine.dispose()
 
 
+@pytest.mark.parametrize("outcome", ["breakdown", "conflict", "error"])
+def test_live_diagnostics_wait_for_sources_and_keep_machine_counters(s01_dir, monkeypatch, outcome):
+    messages = s01_dir / "messages.csv"
+    messages.write_text(messages.read_text(encoding="utf-8-sig").replace(
+        stamp("08:10"), f"{DAY}T08:10:07+05:00"
+    ), encoding="utf-8")
+    notes = s01_dir / "notes.csv"
+    comment = ("Ждали сырьё. Гранулу подвезли к концу остановки." if outcome == "conflict"
+               else "Устранили течь, после проверки запустились.")
+    notes.write_text(notes.read_text(encoding="utf-8-sig").replace(stamp("08:11"), stamp("08:20"))
+                     .replace("Течь, требуется ремонт.", comment), encoding="utf-8")
+    monkeypatch.setenv("OEE_CLASSIFIER", "local")
+    classify_locally = diagnostics.classify_stop
+    requests = []
+
+    def classify(evidence):
+        requests.append(evidence)
+        if outcome == "error":
+            return Suggestion(status="error", category=None, needs_clarification=False,
+                              explanation="Модель временно недоступна.")
+        return classify_locally(evidence)
+
+    monkeypatch.setattr(diagnostics, "classify_stop", classify)
+    engine = create_engine("sqlite+pysqlite://")
+    Base.metadata.create_all(engine)
+    try:
+        with Session(engine) as session, session.begin():
+            import_s01(session, s01_dir)
+            save_decision(session, "TPA-01", "S01", "D0", "other")
+            run_id = start_web_replay(session, 1)["run_id"]
+            started = session.get(ReplayRun, run_id).created_at.replace(tzinfo=timezone.utc)
+
+        def advance_to(elapsed):
+            now = started + timedelta(seconds=INITIAL_DISPLAY_SECONDS + elapsed)
+            ReplayWorker(engine).advance(now=now)
+            with Session(engine) as session:
+                return run_updates(session, run_id, 0)
+
+        at_stop = advance_to(10 * 60 + 3)
+        assert at_stop["snapshot"]["state"] == "STOP"
+        assert (at_stop["snapshot"]["cycles"], at_stop["snapshot"]["produced"]) == (1, 2)
+        assert at_stop["snapshot"]["downtime_seconds"] == pytest.approx(3, abs=0.1)
+        assert at_stop["diagnostics"] == []
+        before_note = advance_to(19 * 60 + 59)
+        machine, = before_note["diagnostics"]
+        assert (machine["stop_id"], machine["type"]) == ("D0", "machine_message")
+        assert machine["text"] == "Зафиксировано падение давления в контуре"
+        assert datetime.fromisoformat(machine["occurred_at"]).second == 7
+        assert before_note["snapshot"]["downtime_seconds"] == pytest.approx(599, abs=0.1)
+        diagnostics.DiagnosticWorker(engine).advance()
+        assert requests == []
+
+        after_note = advance_to(20 * 60)
+        note, = [row for row in after_note["diagnostics"] if row["type"] == "master_note"]
+        assert note["text"] == comment
+        assert datetime.fromisoformat(note["occurred_at"]) == datetime.fromisoformat(stamp("08:20"))
+        finished = advance_to(60 * 60 + 1)
+        assert finished["snapshot"]["finished"]
+        assert finished["snapshot"]["downtime_seconds"] == 600
+        assert finished["snapshot"]["produced"] == 4
+        assert finished["diagnostics_pending"] and finished["next_after"] == 8
+
+        diagnostics.DiagnosticWorker(engine).advance()
+        diagnostics.DiagnosticWorker(engine).advance()  # A new worker must not issue a second request.
+        assert len(requests) == 1
+        assert [row["message"] for row in requests[0]["messages"]] == [machine["text"]]
+        assert [row["comment"] for row in requests[0]["notes"]] == [comment]
+        with Session(engine) as session:
+            update = run_updates(session, run_id, finished["next_after"])
+            assert update["events"] == [] and not update["diagnostics_pending"]
+            history = update["diagnostics"]
+            assert [row["type"] for row in history] == [
+                "machine_message", "master_note", "analysis_started", "analysis_result",
+            ]
+            assert len({row["id"] for row in history}) == len(history)
+            result = history[-1]["suggestion"]
+            assert result["status"] == ("error" if outcome == "error" else "ok")
+            assert result["needs_clarification"] == (outcome == "conflict")
+            assert result["category"] == ("breakdown" if outcome == "breakdown" else None)
+            assert datetime.fromisoformat(history[-1]["occurred_at"]) >= datetime.fromisoformat(note["occurred_at"])
+            assert run_updates(session, run_id, 8)["diagnostics"] == history
+            assert get_stop_detail(session, "TPA-01", "S01", "D0")["decision"] == "other"
+    finally:
+        engine.dispose()
+
+
 def test_replay_cursor_retry_and_new_run_have_consistent_counters(s01_dir: Path) -> None:
     engine = create_engine("sqlite+pysqlite://")
     Base.metadata.create_all(engine)
@@ -234,6 +321,7 @@ def test_replay_cursor_retry_and_new_run_have_consistent_counters(s01_dir: Path)
 
             view = run_updates(session, "replay-a", len(events) - 2)
             assert [event["type"] for event in view["events"]] == ["cycle_completed", "shift_finished"]
+            assert not view["diagnostics"] and not view["diagnostics_pending"]
             assert view["next_after"] == len(events)
             assert view["snapshot"]["cycles"] == 2 and view["snapshot"]["produced"] == 4
             assert view["snapshot"]["downtime_seconds"] == 600 and view["snapshot"]["finished"]

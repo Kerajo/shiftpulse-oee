@@ -104,6 +104,7 @@ class RunSnapshot(BaseModel):
     downtime_seconds: float
     finished: bool
     web_managed: bool = Field(description="Прогон запущен кнопкой и воспроизводится сервером.")
+    as_of: SourceTime | None = Field(default=None, description="Текущее время на часах нового веб-прогона, включая простой.")
 
 
 class RecordedState(StateChanged):
@@ -118,10 +119,21 @@ class RecordedFinish(ShiftFinished):
     seq: int
 
 
+class DiagnosticEntry(BaseModel):
+    id: str
+    stop_id: str
+    type: Literal["machine_message", "master_note", "analysis_started", "analysis_result"]
+    occurred_at: SourceTime = Field(description="Время появления записи по часам демонстрационной смены.")
+    text: str
+    suggestion: Suggestion | None = None
+
+
 class RunUpdates(BaseModel):
     snapshot: RunSnapshot
     events: list[Annotated[RecordedState | RecordedCycle | RecordedFinish, Field(discriminator="type")]]
     next_after: int = Field(description="Курсор для следующего запроса.")
+    diagnostics: list[DiagnosticEntry] = Field(default_factory=list, description="Полный список диагностических записей, доступных к as_of.")
+    diagnostics_pending: bool = Field(default=False, description="После конца смены продолжайте опрос, пока разбор не завершён.")
 
 
 class EventReceipt(BaseModel):

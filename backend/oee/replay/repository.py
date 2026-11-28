@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session
 from oee.data.models import ReplayEvent, ReplayRun, ShiftRecord
 from oee.data.repository import get_shift_data
 from oee.domain.events import CycleCompleted, ReplayEventBody, ShiftFinished, StateChanged, event_order
+from oee.replay.diagnostics import diagnostic_feed, utc
 
 MAX_DB_INTEGER = 2**31 - 1
 
@@ -134,6 +135,10 @@ def accept_event(session: Session, event: ReplayEventBody) -> dict:
 
 
 def snapshot(run: ReplayRun) -> dict:
+    as_of = utc(run.playback_at) if run.playback_at is not None else None
+    downtime = run.downtime_seconds
+    if as_of is not None and run.state == "STOP" and not run.finished:
+        downtime += max(0.0, (as_of - datetime.fromisoformat(run.state_since)).total_seconds())
     return {
         "run_id": run.run_id,
         "machine_id": run.machine_id,
@@ -142,9 +147,10 @@ def snapshot(run: ReplayRun) -> dict:
         "occurred_at": run.occurred_at,
         "cycles": run.cycles,
         "produced": run.produced,
-        "downtime_seconds": run.downtime_seconds,
+        "downtime_seconds": downtime,
         "finished": run.finished,
         "web_managed": run.web_speed is not None,
+        "as_of": as_of.astimezone(datetime.fromisoformat(run.occurred_at).tzinfo).isoformat() if as_of else None,
     }
 
 
@@ -162,8 +168,11 @@ def run_updates(session: Session, run_id: str, after: int) -> dict | None:
         .where(ReplayEvent.run_id == run_id, ReplayEvent.seq > after, ReplayEvent.seq <= run.last_seq)
         .order_by(ReplayEvent.seq)
     )
+    diagnostics, pending = diagnostic_feed(session, run)
     return {
         "snapshot": snapshot(run),
         "events": [{"seq": event.seq, **event.payload} for event in events],
         "next_after": run.last_seq,
+        "diagnostics": diagnostics,
+        "diagnostics_pending": pending,
     }

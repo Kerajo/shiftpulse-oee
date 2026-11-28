@@ -15,8 +15,8 @@ DatabaseSession = Annotated[Session, Depends(get_session)]
 
 @router.post(
     "/api/runs/start", response_model=RunSnapshot, summary="Запустить демонстрацию смены S01",
-    description="Возвращает первый снимок или уже начатый веб-прогон. События появляются по мере "
-    "ускоренного воспроизведения. Закрытие вкладки не останавливает эмулятор.",
+    description="Возвращает первый снимок или уже начатый веб-прогон. Сервер воспроизводит S01 и разбирает "
+    "остановки настроенным классификатором, когда поступили исходные записи. Закрытие вкладки сохраняет ход прогона.",
     responses={404: error("Режим demo выключен или смена не загружена."),
                503: error("Некорректная настройка скорости эмулятора.")},
 )
@@ -45,7 +45,9 @@ def read_latest_run(session: DatabaseSession) -> dict | None:
 
 @router.get(
     "/api/runs/{run_id}", response_model=RunUpdates, summary="Прочитать счётчики и новые события",
-    description="Возьмите run_id из /api/runs/latest. Первый запрос использует after=0, последующие — next_after.",
+    description="Возьмите run_id из /api/runs/latest. Первый запрос использует after=0, последующие — next_after. "
+    "events содержит новые события станка, diagnostics — все доступные к этому моменту диагностические записи прогона. "
+    "После завершения станка продолжайте запросы до diagnostics_pending=false, чтобы получить запоздавший ответ модели.",
     responses={404: error("Прогон не найден.")},
 )
 def read_run(

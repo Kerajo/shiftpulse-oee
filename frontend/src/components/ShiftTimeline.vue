@@ -19,11 +19,11 @@ const totals = computed(() => {
   <section class="surface timeline-panel" aria-labelledby="timeline-heading">
     <header class="section-heading timeline-heading">
       <h2 id="timeline-heading" tabindex="-1">Хронология смены</h2>
-      <ul class="legend" aria-label="Состояния станка">
-        <li v-for="(label, state) in stateLabels" :key="state"><i class="state-dot" :class="state" />{{ label }} <b>{{ minutes(totals[state]) }} мин</b></li>
+      <ul v-auto-animate class="legend" aria-label="Состояния станка">
+        <li v-for="(label, state) in stateLabels" :key="state + totals[state]"><i class="state-dot" :class="state" />{{ label }} <b>{{ minutes(totals[state]) }} мин</b></li>
       </ul>
     </header>
-    <div class="timeline" aria-label="Состояния станка по времени">
+    <div v-auto-animate class="timeline" aria-label="Состояния станка по времени">
       <template v-for="interval in shift.intervals" :key="interval.record_id">
         <button v-if="interval.state === 'STOP'" type="button" class="timeline-segment STOP"
           :style="{ flexGrow: interval.seconds }" :aria-pressed="selected === interval.record_id"
@@ -43,3 +43,9 @@ const totals = computed(() => {
     </div>
   </section>
 </template>
+
+<style scoped>
+@media (prefers-reduced-motion: no-preference) {
+  .timeline-segment { transition: flex-grow var(--motion-panel) var(--motion-ease); }
+}
+</style>

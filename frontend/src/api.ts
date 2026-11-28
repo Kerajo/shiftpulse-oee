@@ -84,6 +84,7 @@ export interface RunSnapshot {
   shift_id: string
   state: MachineState | null
   occurred_at: string | null
+  as_of?: string | null
   cycles: number
   produced: number
   downtime_seconds: number
@@ -95,14 +96,26 @@ export interface RunEvent {
   type: 'state_changed' | 'cycle_completed' | 'shift_finished'
   occurred_at: string
   state?: MachineState
+  record_id?: string
   cycle_no?: number
   produced?: number
+}
+
+export interface RunDiagnostic {
+  id: string
+  stop_id: string
+  type: 'machine_message' | 'master_note' | 'analysis_started' | 'analysis_result'
+  occurred_at: string
+  text: string
+  suggestion?: Suggestion | null
 }
 
 export interface RunResponse {
   snapshot: RunSnapshot
   events: RunEvent[]
   next_after: number
+  diagnostics: RunDiagnostic[]
+  diagnostics_pending: boolean
 }
 
 const base = '/api/shifts/TPA-01/S01'
@@ -135,7 +148,6 @@ function stopPath(stopId: string) {
 
 export const api = {
   shift: () => request<ShiftSummary>(base),
-  importShift: () => request<ShiftSummary>('/api/import/s01', 'POST'),
   stop: (id: string) => request<StopDetail>(stopPath(id)),
   suggest: (id: string) => request<Suggestion>(`${stopPath(id)}/suggestion`, 'POST'),
   decide: (id: string, category: Category) => request<unknown>(`${stopPath(id)}/decision`, 'PUT', { category }),

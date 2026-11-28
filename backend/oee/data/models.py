@@ -61,6 +61,23 @@ class ReplayRun(Base):
     last_priority: Mapped[int] = mapped_column(Integer)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     web_speed: Mapped[float | None] = mapped_column(Float)
+    playback_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class ReplayDiagnostic(Base):
+    __tablename__ = "replay_diagnostics"
+    __table_args__ = (
+        Index("ix_replay_diagnostics_pending", "ready_at",
+              postgresql_where=text("completed_at IS NULL"), sqlite_where=text("completed_at IS NULL")),
+    )
+
+    run_id: Mapped[str] = mapped_column(ForeignKey("replay_runs.run_id"), primary_key=True)
+    stop_id: Mapped[str] = mapped_column(String(100), primary_key=True)
+    evidence: Mapped[dict] = mapped_column(document_type)
+    ready_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    claimed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    suggestion: Mapped[dict | None] = mapped_column(document_type)
 
 
 class ReplayEvent(Base):

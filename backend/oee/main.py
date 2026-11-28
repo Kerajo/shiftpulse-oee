@@ -12,6 +12,7 @@ from oee.api.schemas import ApiAlive, ApiReady, error
 from oee.config import get_settings
 from oee.data.repository import import_s01
 from oee.db import get_engine
+from oee.replay.diagnostics import DiagnosticWorker
 from oee.replay.worker import ReplayWorker
 
 
@@ -21,15 +22,14 @@ async def lifespan(_: FastAPI):
         import_s01(session, get_settings().data_dir)
         session.commit()
     stopping = asyncio.Event()
-    task = None
+    tasks = []
     if os.getenv("OEE_MODE") == "demo":
-        task = asyncio.create_task(ReplayWorker(get_engine()).serve(stopping))
+        tasks = [asyncio.create_task(worker(get_engine()).serve(stopping)) for worker in (ReplayWorker, DiagnosticWorker)]
     try:
         yield
     finally:
         stopping.set()
-        if task is not None:
-            await task
+        await asyncio.gather(*tasks)
         get_engine().dispose()
 
 
@@ -75,6 +75,6 @@ def readiness() -> dict[str, str]:
             version = session.execute(text("SELECT version_num FROM alembic_version")).scalar_one_or_none()
     except SQLAlchemyError as exc:
         raise HTTPException(503, "База данных ещё не готова.") from exc
-    if version != "0002_web_replay":
+    if version != "0003_replay_diagnostics":
         raise HTTPException(503, "Миграции базы данных ещё не применены.")
     return {"status": "ready"}

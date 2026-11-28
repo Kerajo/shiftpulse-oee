@@ -17,3 +17,15 @@ const plantTime = (value: string | number) => new Date(new Date(value).getTime()
 export const date = (value: string) => localDate.format(plantTime(value))
 export const time = (value: string | number, seconds = false) => (seconds ? localSeconds : localTime).format(plantTime(value))
 export const range = (start: string, end: string) => `${time(start)}–${time(end)}`
+
+export function displayExplanation(value: string, messages: string[], notes: string[]) {
+  const text = value.trim()
+  // Both quoted excerpts are already shown as source records next to the explanation.
+  const quotes = / Станок: «([^»]+)»\. Мастер: «([^»]+)»\.$/u.exec(text)
+  if (quotes && quotes.index > 0
+      && messages.some(message => message.includes(quotes[1]))
+      && notes.some(note => note.includes(quotes[2]))) {
+    return text.slice(0, quotes.index).trimEnd()
+  }
+  return text
+}
