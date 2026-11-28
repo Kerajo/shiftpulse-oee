@@ -1,4 +1,4 @@
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
@@ -6,11 +6,12 @@ from sqlalchemy import URL, create_engine
 from sqlalchemy.orm import Session
 
 from oee.data.csv_import import DataImportError, load_s01
-from oee.data.models import Base
+from oee.data.models import Base, ReplayRun
 from oee.data.repository import get_stop_detail, import_s01, save_decision, save_suggestion
 from oee.domain.shift import stop_detail, summarize
 from oee.replay.repository import ReplayConflict, accept_event, run_updates
 from oee.replay.schedule import build_events
+from oee.replay.worker import ReplayWorker, start_web_replay
 
 DAY = "2026-11-01"
 
@@ -98,6 +99,31 @@ def test_stop_keeps_sources_and_excludes_touching_endpoints(s01_dir: Path) -> No
     assert detail["start"] == stamp("08:10")
 
 
+@pytest.mark.parametrize(
+    ("suggestion", "decision", "suggested_category", "needs_clarification"),
+    [
+        (None, None, None, False),
+        ({"status": "ok", "category": "breakdown", "needs_clarification": False}, None, "breakdown", False),
+        ({"status": "ok", "category": None, "needs_clarification": True}, None, None, True),
+        ({"status": "error", "category": None, "needs_clarification": False}, None, None, False),
+        ({"status": "ok", "category": "breakdown", "needs_clarification": False}, "breakdown", "breakdown", False),
+        ({"status": "ok", "category": "breakdown", "needs_clarification": False}, "material", "breakdown", False),
+        ({"status": "ok", "category": None, "needs_clarification": True}, "material", None, False),
+        ({"status": "error", "category": None, "needs_clarification": False}, "material", None, False),
+    ],
+)
+def test_only_master_decisions_allocate_downtime(s01_dir, suggestion, decision, suggested_category, needs_clarification):
+    summary = summarize(load_s01(s01_dir), {"D0": (suggestion, decision)})
+    stop, = summary["stops"]
+    assert stop["decision"] == stop["category"] == decision
+    assert stop["suggested_category"] == suggested_category
+    assert stop["needs_clarification"] is needs_clarification
+    minutes = summary["minutes_by_category"]
+    assert minutes[decision or "unclassified"] == 10
+    assert sum(minutes.values()) == summary["downtime_seconds"] / 60 == 10
+    assert summary["oee"] == pytest.approx(0.015)
+
+
 def test_import_reports_missing_field(s01_dir: Path) -> None:
     path = s01_dir / "quality.csv"
     path.write_text("machine_id,shift_id,scope,produced\n", encoding="utf-8-sig")
@@ -157,6 +183,34 @@ def test_reimport_preserves_decision_and_suggestion_after_database_reopen(s01_di
             assert detail["suggestion"] is None
     finally:
         engine.dispose()
+
+
+def test_web_replay_reuses_active_run_and_resumes_from_saved_cursor(s01_dir: Path) -> None:
+    engine = create_engine("sqlite+pysqlite://")
+    Base.metadata.create_all(engine)
+    with Session(engine) as session, session.begin():
+        import_s01(session, s01_dir)
+        start = start_web_replay(session, 60)
+        assert start["web_managed"] and start["cycles"] == 0 and not start["finished"]
+    run_id = start["run_id"]
+    with Session(engine) as session, session.begin():
+        assert start_web_replay(session, 120)["run_id"] == run_id
+        # 11 s of playback at x60 reaches the first cycle and the STOP event.
+        session.get(ReplayRun, run_id).created_at = datetime.now(timezone.utc) - timedelta(seconds=12)
+    ReplayWorker(engine).advance()
+    with Session(engine) as session, session.begin():
+        partial = run_updates(session, run_id, 0)
+        assert partial["snapshot"]["cycles"] == 1 and partial["snapshot"]["state"] == "STOP"
+        assert partial["next_after"] == 3
+        session.get(ReplayRun, run_id).created_at -= timedelta(hours=1)
+    ReplayWorker(engine).advance()  # New worker, simulating a process restart.
+    with Session(engine) as session, session.begin():
+        remaining = run_updates(session, run_id, partial["next_after"])
+        assert remaining["snapshot"]["finished"] and remaining["snapshot"]["produced"] == 4
+        assert remaining["snapshot"]["downtime_seconds"] == 600
+        assert remaining["next_after"] == 8
+        assert start_web_replay(session, 60)["run_id"] != run_id
+    engine.dispose()
 
 
 def test_replay_cursor_retry_and_new_run_have_consistent_counters(s01_dir: Path) -> None:

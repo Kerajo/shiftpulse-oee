@@ -112,7 +112,7 @@ def _save_review(
 def save_suggestion(
     session: Session, machine_id: str, shift_id: str, record_id: str, suggestion: dict
 ) -> bool:
-    value = Suggestion.model_validate(suggestion).model_dump(mode="json")
+    value = Suggestion.model_validate(suggestion).model_dump(mode="json", exclude_unset=True)
     return _save_review(session, machine_id, shift_id, record_id, suggestion=value)
 
 

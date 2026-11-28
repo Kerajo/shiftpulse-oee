@@ -2,6 +2,13 @@ from oee.domain.events import CycleCompleted, ReplayEventBody, ShiftFinished, St
 from oee.domain.shift import ShiftData
 
 
+INITIAL_DISPLAY_SECONDS = 1.0
+
+
+def playback_offset(event: ReplayEventBody, first: ReplayEventBody, speed: float) -> float:
+    return (event.occurred_at - first.occurred_at).total_seconds() / speed
+
+
 def build_events(data: ShiftData, run_id: str) -> list[ReplayEventBody]:
     source = {
         "run_id": run_id,

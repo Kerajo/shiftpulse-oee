@@ -1,3 +1,4 @@
+import os
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -5,10 +6,33 @@ from sqlalchemy.orm import Session
 
 from oee.api.schemas import RunSnapshot, RunUpdates, error
 from oee.db import get_session
-from oee.replay.repository import latest_run, run_updates
+from oee.replay.repository import ReplayShiftNotFound, latest_run, run_updates
+from oee.replay.worker import configured_speed, start_web_replay
 
 router = APIRouter(tags=["Прогоны"])
 DatabaseSession = Annotated[Session, Depends(get_session)]
+
+
+@router.post(
+    "/api/runs/start", response_model=RunSnapshot, summary="Запустить демонстрацию смены S01",
+    description="Возвращает первый снимок или уже начатый веб-прогон. События появляются по мере "
+    "ускоренного воспроизведения. Закрытие вкладки не останавливает эмулятор.",
+    responses={404: error("Режим demo выключен или смена не загружена."),
+               503: error("Некорректная настройка скорости эмулятора.")},
+)
+def start_run(session: DatabaseSession) -> dict:
+    if os.getenv("OEE_MODE") != "demo":
+        raise HTTPException(404, "Демонстрация отключена.")
+    try:
+        speed = configured_speed()
+    except ValueError as exc:
+        raise HTTPException(503, str(exc)) from exc
+    try:
+        result = start_web_replay(session, speed)
+    except ReplayShiftNotFound as exc:
+        raise HTTPException(404, str(exc)) from exc
+    session.commit()
+    return result
 
 
 @router.get(

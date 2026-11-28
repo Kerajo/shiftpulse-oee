@@ -103,6 +103,10 @@ class Suggestion(BaseModel):
     explanation: str
     needs_clarification: bool
     status: Literal["ok", "error"]
+    provider: Literal["openai", "ollama", "local"] | None = Field(
+        default=None, description="Провайдер, от которого получена проверенная подсказка.",
+    )
+    model: str | None = Field(default=None, description="Идентификатор модели, сформировавшей подсказку.")
 
 
 def stop_detail(
@@ -146,16 +150,16 @@ def summarize(data: ShiftData, reviews: dict[str, tuple[dict | None, Category | 
         if interval.state != "STOP":
             continue
         suggestion, decision = reviews.get(interval.record_id, (None, None))
-        category = decision
-        if not category and suggestion and suggestion["status"] == "ok" and not suggestion["needs_clarification"]:
-            category = suggestion["category"]
-        minutes[category or "unclassified"] += interval.seconds / 60
+        proposal = suggestion if suggestion and suggestion.get("status") == "ok" else {}
+        clarification_requested = bool(proposal.get("needs_clarification"))
+        minutes[decision or "unclassified"] += interval.seconds / 60
         stops.append(
             {
                 **interval.model_dump(mode="json", include={"record_id", "start", "end"}),
                 "duration_seconds": interval.seconds,
-                "category": category,
-                "suggested_category": suggestion["category"] if suggestion else None,
+                "category": decision,
+                "suggested_category": None if clarification_requested else proposal.get("category"),
+                "needs_clarification": decision is None and clarification_requested,
                 "decision": decision,
             }
         )

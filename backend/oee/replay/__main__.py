@@ -11,7 +11,7 @@ import httpx
 
 from oee.data.csv_import import DataImportError, load_s01
 from oee.domain.events import ReplayEventBody
-from oee.replay.schedule import build_events
+from oee.replay.schedule import INITIAL_DISPLAY_SECONDS, build_events, playback_offset
 from oee.security import ReplayTokenConfigurationError, read_replay_token
 
 
@@ -46,11 +46,10 @@ def play(client: httpx.Client, api_url: str, events: list[ReplayEventBody], spee
     first, *remaining = events
     send_event(client, api_url, first)
     # Allow the polling UI to display RUN with zero counters.
-    time.sleep(1.0)
-    source_start = first.occurred_at
+    time.sleep(INITIAL_DISPLAY_SECONDS)
     started_at = time.monotonic()
     for event in remaining:
-        deadline = started_at + (event.occurred_at - source_start).total_seconds() / speed
+        deadline = started_at + playback_offset(event, first, speed)
         delay = deadline - time.monotonic()
         if delay > 0:
             time.sleep(delay)

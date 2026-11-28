@@ -3,7 +3,7 @@ export const categoryLabels = {
   changeover: 'Переналадка',
   material: 'Ожидание сырья',
   other: 'Иное',
-  unclassified: 'Требует уточнения',
+  unclassified: 'На разборе',
 } as const
 
 export type Reason = keyof typeof categoryLabels
@@ -29,6 +29,7 @@ export interface StopListItem {
   category: Category | null
   suggested_category: Category | null
   decision: Category | null
+  needs_clarification?: boolean
 }
 
 export interface ShiftSummary {
@@ -61,6 +62,8 @@ export interface Suggestion {
   explanation: string
   needs_clarification: boolean
   status: 'ok' | 'error'
+  provider?: 'openai' | 'ollama' | 'local' | null
+  model?: string | null
 }
 
 export interface StopDetail {
@@ -76,6 +79,7 @@ export interface StopDetail {
 
 export interface RunSnapshot {
   run_id: string
+  web_managed: boolean
   machine_id: string
   shift_id: string
   state: MachineState | null
@@ -135,6 +139,7 @@ export const api = {
   stop: (id: string) => request<StopDetail>(stopPath(id)),
   suggest: (id: string) => request<Suggestion>(`${stopPath(id)}/suggestion`, 'POST'),
   decide: (id: string, category: Category) => request<unknown>(`${stopPath(id)}/decision`, 'PUT', { category }),
+  startRun: () => request<RunSnapshot>('/api/runs/start', 'POST'),
   latestRun: async () => {
     const result = await request<RunSnapshot | { snapshot: RunSnapshot | null } | null>('/api/runs/latest')
     return result && 'snapshot' in result ? result.snapshot : result

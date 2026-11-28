@@ -45,10 +45,13 @@ services:
       DB_PASSWORD_FILE: /run/secrets/db_app_password
       REPLAY_TOKEN_FILE: /run/secrets/replay_token
       DATA_DIR: /data/basic/S01
-      OEE_CLASSIFIER: ${OEE_CLASSIFIER:-local}
+      REPLAY_SPEED: ${REPLAY_SPEED:-240}
+      OEE_CLASSIFIER: ${OEE_CLASSIFIER:-openai}
+      OPENAI_MODEL: ${OPENAI_MODEL:-gpt-6-luna}
+      OPENAI_API_KEY_FILE: /run/secrets/openai_api_key
       OEE_OLLAMA_URL: ${OEE_OLLAMA_URL:-http://host.docker.internal:11434}
       OEE_OLLAMA_MODEL: ${OEE_OLLAMA_MODEL:-qwen3:4b}
-    secrets: [db_app_password, replay_token]
+    secrets: [db_app_password, replay_token, openai_api_key]
     volumes:
       - ./data:/data:ro
     depends_on:
@@ -102,3 +105,5 @@ secrets:
     file: ./.secrets/db-migrate-password
   replay_token:
     file: ./.secrets/replay-token
+  openai_api_key:
+    file: ./.secrets/openai-api-key

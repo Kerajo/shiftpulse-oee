@@ -13,7 +13,12 @@ router = APIRouter(tags=["Классификация"])
 @router.post(
     "/api/shifts/{machine_id}/{shift_id}/stops/{record_id}/suggestion", response_model=Suggestion,
     summary="Предложить причину по сообщению станка и заметке мастера",
-    description="При противоречии ответ содержит needs_clarification=true. Сбой модели отражается в status=error.",
+    description=(
+        "По умолчанию используется GPT-6 Luna через OpenAI Responses API. "
+        "Поля provider и model указывают источник полученной подсказки. "
+        "При противоречии ответ содержит needs_clarification=true. "
+        "При сбое вернётся status=error, мастер может выбрать причину вручную."
+    ),
     responses={404: error("Интервал STOP не найден."), 409: error("Исходные записи изменились во время анализа.")},
 )
 def request_suggestion(

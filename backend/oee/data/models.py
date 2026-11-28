@@ -1,7 +1,7 @@
 from datetime import datetime
 
-from sqlalchemy import JSON, CheckConstraint, DateTime, Float, ForeignKey, ForeignKeyConstraint, Integer
-from sqlalchemy import String, UniqueConstraint, func
+from sqlalchemy import JSON, CheckConstraint, DateTime, Float, ForeignKey, ForeignKeyConstraint, Index, Integer
+from sqlalchemy import String, UniqueConstraint, func, text
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
@@ -42,6 +42,9 @@ class ReplayRun(Base):
     __tablename__ = "replay_runs"
     __table_args__ = (
         ForeignKeyConstraint(("machine_id", "shift_id"), ("shifts.machine_id", "shifts.shift_id")),
+        Index("uq_active_web_replay", "machine_id", "shift_id", unique=True,
+              postgresql_where=text("web_speed IS NOT NULL AND NOT finished"),
+              sqlite_where=text("web_speed IS NOT NULL AND NOT finished")),
     )
 
     run_id: Mapped[str] = mapped_column(String(100), primary_key=True)
@@ -57,6 +60,7 @@ class ReplayRun(Base):
     last_seq: Mapped[int] = mapped_column(Integer)
     last_priority: Mapped[int] = mapped_column(Integer)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    web_speed: Mapped[float | None] = mapped_column(Float)
 
 
 class ReplayEvent(Base):

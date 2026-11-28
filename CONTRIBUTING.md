@@ -37,10 +37,12 @@ python scripts/verify_demo.py --replay
 ```powershell
 ./scripts/prepare-demo.ps1
 $env:OEE_WEB_PORT = '18081'
+$env:OEE_CLASSIFIER = 'local'
 docker compose -p shiftpulse-ui-test up --build -d --wait
 npm ci --prefix scripts/browser
 npm --prefix scripts/browser run browser:install
 npm --prefix scripts/browser test -- --project shiftpulse-ui-test
 docker compose -p shiftpulse-ui-test stop
 Remove-Item Env:OEE_WEB_PORT
+Remove-Item Env:OEE_CLASSIFIER
 ```

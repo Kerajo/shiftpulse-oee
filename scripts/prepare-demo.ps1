@@ -21,3 +21,14 @@ foreach ($name in @('db-admin-password', 'db-app-password', 'db-migrate-password
     } finally { $handle.Dispose() }
     if ($IsLinux -or $IsMacOS) { & chmod 644 $path }
 }
+
+# Compose mounts this file even when the team runs the demo without a model key.
+$openaiKeyPath = Join-Path $secrets 'openai-api-key'
+if (-not (Test-Path -LiteralPath $openaiKeyPath -PathType Leaf)) {
+    try {
+        [System.IO.File]::Open($openaiKeyPath, 'CreateNew', 'Write', 'None').Dispose()
+    } catch [System.IO.IOException] {
+        if (-not (Test-Path -LiteralPath $openaiKeyPath -PathType Leaf)) { throw }
+    }
+}
+if ($IsLinux -or $IsMacOS) { & chmod 644 $openaiKeyPath }

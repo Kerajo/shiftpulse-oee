@@ -144,6 +144,7 @@ def snapshot(run: ReplayRun) -> dict:
         "produced": run.produced,
         "downtime_seconds": run.downtime_seconds,
         "finished": run.finished,
+        "web_managed": run.web_speed is not None,
     }
 
 

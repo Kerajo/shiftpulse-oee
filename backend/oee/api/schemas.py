@@ -44,9 +44,12 @@ class StopInterval(TimeInterval):
 
 
 class StopSummary(StopInterval):
-    category: Category | None = Field(description="Причина, к которой сейчас отнесён простой.")
-    suggested_category: Category | None
+    category: Category | None = Field(description="Учётная категория простоя. Совпадает с сохранённым решением мастера.")
+    suggested_category: Category | None = Field(description="Вероятная причина, если последняя подсказка предложила категорию.")
     decision: Category | None
+    needs_clarification: bool = Field(
+        default=False, description="Подсказка запросила уточнение, решение мастера ещё ожидается.",
+    )
 
 
 class MachineMessage(BaseModel):
@@ -71,7 +74,7 @@ class CategoryMinutes(BaseModel):
     changeover: float
     material: float
     other: float
-    unclassified: float
+    unclassified: float = Field(description="Все минуты остановок, для которых мастер ещё не сохранил причину.")
 
 
 class ShiftSummary(ShiftHeader):
@@ -100,6 +103,7 @@ class RunSnapshot(BaseModel):
     produced: int
     downtime_seconds: float
     finished: bool
+    web_managed: bool = Field(description="Прогон запущен кнопкой и воспроизводится сервером.")
 
 
 class RecordedState(StateChanged):

@@ -18,7 +18,7 @@ const totals = computed(() => {
 <template>
   <section class="surface timeline-panel" aria-labelledby="timeline-heading">
     <header class="section-heading timeline-heading">
-      <h2 id="timeline-heading">Хронология смены</h2>
+      <h2 id="timeline-heading" tabindex="-1">Хронология смены</h2>
       <ul class="legend" aria-label="Состояния станка">
         <li v-for="(label, state) in stateLabels" :key="state"><i class="state-dot" :class="state" />{{ label }} <b>{{ minutes(totals[state]) }} мин</b></li>
       </ul>
@@ -30,10 +30,12 @@ const totals = computed(() => {
           :aria-label="`Простой ${range(interval.start, interval.end)}, ${minutes(interval.seconds)} мин`"
           :title="`${range(interval.start, interval.end)} · ${minutes(interval.seconds)} мин`"
           @click="emit('select', interval.record_id)">
-          <span>{{ minutes(interval.seconds) }}<span class="segment-unit"> мин</span></span>
+          <span class="stop-minutes">{{ minutes(interval.seconds) }}<span class="segment-unit"> мин</span></span>
         </button>
         <span v-else class="timeline-segment" :class="interval.state" :style="{ flexGrow: interval.seconds }"
-          :title="`${stateLabels[interval.state]} ${range(interval.start, interval.end)}`" />
+          :title="`${stateLabels[interval.state]} ${range(interval.start, interval.end)}`">
+          <span class="sr-only">{{ stateLabels[interval.state] }} {{ range(interval.start, interval.end) }}</span>
+        </span>
       </template>
     </div>
     <div class="timeline-axis" aria-hidden="true">

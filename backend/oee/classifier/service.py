@@ -1,10 +1,17 @@
 import os
+from threading import BoundedSemaphore
+
+import httpx
 
 from oee.domain.shift import Category, Suggestion
 
 from .local import MODEL
 from .ollama import classify_with_ollama
+from .openai import OpenAIKeyError, classify_with_openai
 from .types import CATEGORY_LABELS, Evidence
+
+
+_MODEL_SLOTS = BoundedSemaphore(4)
 
 
 def _evidence(stop: dict) -> list[Evidence]:
@@ -69,20 +76,41 @@ def _classify_locally(evidence: list[Evidence]) -> Suggestion:
     )
 
 
-def classify_stop(stop: dict) -> Suggestion:
-    evidence = _evidence(stop)
-    provider = os.environ.get("OEE_CLASSIFIER", "local").strip().lower()
-    if provider == "local":
-        return _classify_locally(evidence)
-    if provider == "ollama":
-        try:
-            return classify_with_ollama(evidence)
-        except (OSError, ValueError):
-            return Suggestion(
-                category=None, needs_clarification=False, status="error",
-                explanation="Модель не ответила или вернула некорректные данные. Выберите причину вручную или повторите запрос.",
-            )
+def _error(explanation: str) -> Suggestion:
     return Suggestion(
         category=None, needs_clarification=False, status="error",
-        explanation="Проверьте настройку модели. Причину можно выбрать вручную.",
+        explanation=explanation,
     )
+
+
+def classify_stop(stop: dict) -> Suggestion:
+    evidence = _evidence(stop)
+    provider = os.environ.get("OEE_CLASSIFIER", "openai").strip().lower()
+    if provider == "local":
+        suggestion = _classify_locally(evidence)
+        suggestion.provider = "local"
+        suggestion.model = "Multinomial Naive Bayes"
+        return suggestion
+    if provider not in {"openai", "ollama"}:
+        return _error("Проверьте настройку модели. Причину можно выбрать вручную.")
+    if {row["source"] for row in evidence} != {"machine", "master"}:
+        return Suggestion(
+            category=None, needs_clarification=True, status="ok",
+            explanation="Для сопоставления нужны сообщение станка и заметка мастера.",
+        )
+    if not _MODEL_SLOTS.acquire(blocking=False):
+        return _error("Модель занята. Повторите запрос чуть позже или выберите причину вручную.")
+    try:
+        if provider == "openai":
+            return classify_with_openai(evidence)
+        return classify_with_ollama(evidence)
+    except OpenAIKeyError:
+        return _error("Проверьте настройку API-ключа OpenAI на сервере. Причину можно выбрать вручную.")
+    except httpx.HTTPStatusError as exc:
+        if exc.response.status_code in {401, 403}:
+            return _error("OpenAI отклонил запрос. Проверьте ключ и доступ проекта к модели. Причину можно выбрать вручную.")
+        return _error("Сервис OpenAI недоступен. Повторите запрос позже или выберите причину вручную.")
+    except (OSError, ValueError, httpx.HTTPError):
+        return _error("Модель не ответила или вернула некорректные данные. Выберите причину вручную или повторите запрос.")
+    finally:
+        _MODEL_SLOTS.release()
