@@ -56,6 +56,9 @@ def diagnostic_feed(session: Session, run: ReplayRun) -> tuple[list[dict], bool]
                 if datetime.fromisoformat(row[time_key]) <= through:
                     entries.append({"id": f"{job.stop_id}:{kind}:{row['record_id']}", "stop_id": job.stop_id,
                                     "type": kind, "occurred_at": row[time_key], "text": row[text_key]})
+        # A cleared result still has its source records and is not a pending job.
+        if job.completed_at is not None and job.suggestion is None:
+            continue
         ready_at = utc(job.ready_at)
         if ready_at <= through:
             entries.append({"id": f"{job.stop_id}:analysis_started", "stop_id": job.stop_id, "type": "analysis_started",

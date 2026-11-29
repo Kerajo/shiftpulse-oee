@@ -26,7 +26,8 @@ def stop(machine: str, master: str) -> dict:
 
 @pytest.mark.parametrize(
     ("machine", "master", "category"),
-    [(PRESSURE, LEAK, "breakdown"), (HOPPER, PELLETS, "material")],
+    [(PRESSURE, LEAK, "breakdown"), (HOPPER, PELLETS, "material"),
+     ("Цикл остановлен с панели", "Пересчитывали тару по просьбе ОТК.", "other")],
 )
 def test_local_model_recognizes_s01_and_cites_both_sources(monkeypatch, machine, master, category):
     monkeypatch.setenv("OEE_CLASSIFIER", "local")
@@ -53,7 +54,7 @@ def test_configured_ollama_uses_schema_and_grounding(monkeypatch):
     monkeypatch.setenv("OEE_CLASSIFIER", "ollama")
     monkeypatch.setenv("OEE_OLLAMA_URL", "http://127.0.0.1:11434")
     content = {
-        "category": "breakdown", "explanation": "Потеря давления связана с течью.", "needs_clarification": False,
+        "machine_signal": "breakdown", "master_observation": "breakdown", "explanation": "Потеря давления связана с течью.",
         "quotes": [{"record_id": "A0", "text": "падение давления"}, {"record_id": "N0", "text": "Устранили течь"}],
     }
 
@@ -88,8 +89,7 @@ def test_ollama_timeout_preserves_manual_path(monkeypatch):
 
 def grounded_answer():
     return {
-        "category": "breakdown", "explanation": "Падение давления объясняется течью.",
-        "needs_clarification": False,
+        "machine_signal": "breakdown", "master_observation": "breakdown", "explanation": "Падение давления объясняется течью.",
         "quotes": [{"record_id": "A0", "text": "падение давления"}, {"record_id": "N0", "text": "Устранили течь"}],
     }
 
@@ -188,7 +188,7 @@ def test_missing_evidence_does_not_make_an_openai_call(openai_http):
 
 def test_openai_abstains_on_conflicting_records(openai_http):
     answer = grounded_answer()
-    answer.update(category=None, needs_clarification=True, explanation="Записи расходятся. Уточните причину у мастера.")
+    answer.update(master_observation="material", explanation="Записи расходятся. Уточните причину у мастера.")
     answer["quotes"][1]["text"] = "Гранулу подвезли"
     openai_http.return_value = http_response(envelope(answer))
     result = classify_stop(stop(PRESSURE, PELLETS))
@@ -196,20 +196,37 @@ def test_openai_abstains_on_conflicting_records(openai_http):
     assert result.provider == "openai"
 
 
+@pytest.mark.parametrize(("machine", "master", "signal", "observation", "expected"), [
+    (HOPPER, PELLETS, "material", "material", "material"),
+    ("Цикл остановлен с панели", "Пересчитывали тару по просьбе ОТК.", "stop_only", "other", "other"),
+    ("Автоматический цикл прерван", "Подробностей в журнале нет.", "stop_only", "unclear", None),
+])
+def test_suggestion_from_independent_observations(openai_http, machine, master, signal, observation, expected):
+    answer = {
+        "machine_signal": signal, "master_observation": observation,
+        "quotes": [{"record_id": "A0", "text": machine}, {"record_id": "N0", "text": master}],
+        "explanation": f"{machine}. {master}",
+    }
+    openai_http.return_value = http_response(envelope(answer))
+    result = classify_stop(stop(machine, master))
+    assert result.status == "ok" and result.category == expected
+    assert result.needs_clarification == (expected is None)
+
+
 @pytest.mark.parametrize("failure", [
     "incomplete", "refusal", "no message", "malformed json", "invalid category", "invented quote",
-    "single source", "wrong clarification flag",
+    "single source", "invalid observation",
 ])
 def test_openai_rejects_unusable_response(openai_http, failure):
     answer = grounded_answer()
     if failure == "invalid category":
-        answer["category"] = "overheat"
+        answer["machine_signal"] = "overheat"
     elif failure == "invented quote":
         answer["quotes"][0]["text"] = "придуманное обоснование"
     elif failure == "single source":
         answer["quotes"].pop()
-    elif failure == "wrong clarification flag":
-        answer["needs_clarification"] = True
+    elif failure == "invalid observation":
+        answer["master_observation"] = "stop_only"
 
     body = envelope(answer)
     if failure == "incomplete":

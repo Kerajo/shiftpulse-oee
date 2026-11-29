@@ -61,6 +61,15 @@ def _classify_locally(evidence: list[Evidence]) -> Suggestion:
         )
 
     machine_category, master_category = source_predictions
+    neutral_signals = {"цикл остановлен с панели", "автоматический цикл прерван"}
+    if master_category and machine and all(row["text"].casefold().rstrip(".") in neutral_signals for row in machine):
+        label = CATEGORY_LABELS[master_category]
+        note = next((row for row, cat in recognized if row["source"] == "master" and cat == master_category), master[0])
+        return Suggestion(
+            category=master_category, needs_clarification=False, status="ok",
+            explanation=f"Станок зарегистрировал остановку. По заметке мастера вероятная причина — {label}. "
+            f"{_quote(machine[0])} {_quote(note)}",
+        )
     if machine_category is None or machine_category != master_category:
         return Suggestion(
             category=None, needs_clarification=True, status="ok",

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { api, ApiError, categoryLabels, firstShift, overviewUrl, type Category, type Reason, type RunDiagnostic, type RunEvent, type RunSnapshot, type ShiftChoice, type ShiftSummary, type StopDetail } from './api'
+import { api, ApiError, categoryLabels, firstShift, overviewUrl, type Category, type Reason, type RunDiagnostic, type RunEvent, type RunSnapshot, type ShiftChoice, type ShiftSummary, type StopDetail, type Suggestion } from './api'
 import { date, minutes, range } from './format'
 import DowntimeReasonRow from './components/DowntimeReasonRow.vue'
 import { getOverviewStopReview } from './overviewStopReview'
@@ -18,6 +18,7 @@ import PdfDownload from './components/PdfDownload.vue'
 import { buildShiftReport } from './pdf/shift'
 
 type View = 'shift' | 'live' | 'report'
+const emit = defineEmits<{ openShift: [url: string] }>()
 function currentView(query: URLSearchParams): View {
   const name = query.get('view')
   return name === 'report' || name === 'live' ? name : 'shift'
@@ -34,7 +35,7 @@ const detail = ref<StopDetail | null>(null)
 const stopReview = computed(() => {
   if (!detail.value) return null
   const review = getOverviewStopReview(detail.value)
-  if (!detail.value.suggestion && !detail.value.decision && suggestingId.value === detail.value.record_id) {
+  if (!detail.value.suggestion && !detail.value.decision && suggestingIds.value.has(detail.value.record_id)) {
     review.summary = { state: 'pending', heading: 'Идёт разбор причины', description: 'Сопоставляем сообщение станка и заметку мастера.' }
   }
   return review
@@ -43,11 +44,15 @@ const loading = ref(true)
 const stopLoading = ref(false)
 const shiftError = ref<string | null>(null)
 const stopError = ref<string | null>(null)
-const operation = ref<'suggest' | 'save' | null>(null)
-const suggestingId = ref<string | null>(null)
+const saving = ref(false)
+const suggestingIds = ref(new Set<string>())
+const currentSuggesting = computed(() => !!selected.value && suggestingIds.value.has(selected.value))
+const received = new Map<string, Suggestion>()
+const analysisFailures = ref(new Set<string>())
 const overviewActivity = computed(() => {
-  if (suggestingId.value) return {
-    title: 'Идёт анализ остановки ' + suggestingId.value,
+  const [activeId] = suggestingIds.value
+  if (activeId) return {
+    title: 'Идёт анализ остановки ' + activeId,
     description: 'Сопоставляем сообщение станка и заметку мастера.',
   }
   if (loading.value && !shiftError.value) return shift.value
@@ -70,7 +75,7 @@ function sameShift(candidate: ShiftChoice | null, choice: ShiftChoice) {
 }
 const liveChoice = computed(() => {
   const requested = requestedLiveShift.value
-  if (requested && choices.value.some(item => sameShift(item, requested))) return requested
+  if (requested && (!choices.value.length || choices.value.some(item => sameShift(item, requested)))) return requested
   return latestGlobalRun.value ?? firstShift
 })
 const showingRun = computed(() => sameShift(run.value, liveChoice.value) ? run.value : null)
@@ -103,10 +108,11 @@ const zeroReasons = computed(() => reasons.value.filter(reason => reason.key !==
 const journalRows = computed<StopJournalRow[]>(() => (shift.value?.stops ?? []).map(stop => {
   const row = { id: stop.record_id, start: stop.start, end: stop.end, durationSeconds: stop.duration_seconds }
   if (stop.decision) return { ...row, category: stop.decision, state: 'confirmed', status: 'Подтверждено' }
-  if (stop.record_id === suggestingId.value) return { ...row, state: 'pending', status: 'Идёт анализ' }
+  if (suggestingIds.value.has(stop.record_id)) return { ...row, state: 'pending', status: 'Идёт анализ' }
+  if (analysisFailures.value.has(stop.record_id)) return { ...row, state: 'error', status: 'Анализ недоступен' }
   if (stop.needs_clarification) return { ...row, state: 'clarify', status: 'Нужно уточнение' }
   if (stop.suggested_category) return { ...row, category: stop.suggested_category, state: 'proposed', status: 'Вероятная причина' }
-  return { ...row, state: 'pending', status: 'Требует проверки' }
+  return { ...row, state: 'pending', status: 'В очереди на анализ' }
 }))
 const pendingStops = computed(() => shift.value?.stops.filter(stop => !stop.decision) ?? [])
 const stopPlural = new Intl.PluralRules('ru')
@@ -168,15 +174,16 @@ function showView(next: View) {
 function chooseShift(choice: ShiftChoice) {
   if (choice.shift_id === pickerChoice.value.shift_id && choice.machine_id === pickerChoice.value.machine_id) return
   if (view.value === 'shift') {
-    window.location.assign(overviewUrl(choice))
+    emit('openShift', overviewUrl(choice))
     return
   }
   const query = new URLSearchParams({ view: 'live', machine: choice.machine_id, shift: choice.shift_id })
-  window.location.assign('/?' + query)
+  emit('openShift', '/?' + query)
 }
 
 async function scrollToSection() {
   await nextTick()
+  if (!mounted) return
   const id = window.location.hash.slice(1)
   if (view.value === 'shift' && ['timeline-heading', 'stop-log-heading', 'stop-heading'].includes(id)) {
     const heading = document.getElementById(id)
@@ -187,6 +194,7 @@ async function scrollToSection() {
 
 function restoreLocation() {
   const query = new URLSearchParams(window.location.search)
+  if (query.get('machine') !== initialQuery.get('machine') || query.get('shift') !== initialQuery.get('shift')) return
   view.value = currentView(query)
   const id = query.get('stop')
   if (id && shift.value?.stops.some(stop => stop.record_id === id)) {
@@ -213,8 +221,12 @@ async function selectStop(id: string) {
   saved.value = false
 
   try {
+    const priorSuggestion = received.get(id)
     const result = await api.stop(overviewShift, id)
-    if (request === stopRequest) detail.value = result
+    if (request === stopRequest) {
+      const latest = received.get(id)
+      detail.value = latest && latest !== priorSuggestion ? { ...result, suggestion: latest } : result
+    }
   } catch (error) {
     if (request === stopRequest) {
       detail.value = null
@@ -255,7 +267,8 @@ async function loadShift() {
   loading.value = true
   shiftError.value = null
   try {
-    await setShift(await api.shift(overviewShift))
+    const summary = await api.shift(overviewShift)
+    if (mounted) await setShift(summary)
   } catch (error) {
     shiftError.value = feedback(error, 'Не удалось загрузить данные смены. Проверьте подключение и повторите запрос.')
   } finally {
@@ -273,44 +286,53 @@ async function loadCatalog() {
 }
 
 async function refreshSummary() {
+  const request = ++summaryRequest
   try {
-    shift.value = await api.shift(overviewShift)
+    const data = await api.shift(overviewShift)
+    if (request !== summaryRequest) return
+    shift.value = data
     shiftError.value = null
   } catch (error) {
-    shiftError.value = feedback(error, 'Не удалось обновить сводку. Повторите запрос.')
+    if (request === summaryRequest) shiftError.value = feedback(error, 'Не удалось обновить сводку. Повторите запрос.')
   }
 }
 
-async function suggest(reuse = false) {
-  if (!detail.value || stopLoading.value || operation.value) return
-  const id = detail.value.record_id
-  suggestingId.value = id
-  operation.value = 'suggest'
-  stopError.value = null
+let summaryRequest = 0
+async function analyzeStop(id: string, reuse: boolean) {
+  if (suggestingIds.value.has(id)) return
+  attempted.add(id)
+  suggestingIds.value.add(id)
+  analysisFailures.value.delete(id)
+  if (selected.value === id) stopError.value = null
   try {
     const result = await api.suggest(overviewShift, id, reuse)
+    received.set(id, result)
+    if (result.status === 'error') analysisFailures.value.add(id)
     if (selected.value === id && detail.value?.record_id === id) detail.value = { ...detail.value, suggestion: result }
     await refreshSummary()
   } catch (error) {
+    analysisFailures.value.add(id)
     if (selected.value === id) stopError.value = feedback(error, 'Не удалось получить подсказку. Выберите причину вручную или повторите разбор.')
   } finally {
-    suggestingId.value = null
-    operation.value = null
+    suggestingIds.value.delete(id)
   }
 }
 
-watch([view, detail, selected, stopLoading, operation], () => {
-  const stop = detail.value
-  if (view.value !== 'shift' || !stop || stop.record_id !== selected.value || stopLoading.value || operation.value) return
-  if (stop.suggestion || stop.decision || attempted.has(stop.record_id)) return
-  attempted.add(stop.record_id)
-  void suggest(true)
+function suggest() {
+  if (detail.value && !stopLoading.value && !saving.value) void analyzeStop(detail.value.record_id, false)
+}
+
+watch([view, shift, loading, saving, () => suggestingIds.value.size], () => {
+  if (view.value !== 'shift' || loading.value || saving.value || suggestingIds.value.size) return
+  const next = shift.value?.stops.find(stop =>
+    !stop.decision && !stop.suggested_category && !stop.needs_clarification && !attempted.has(stop.record_id))
+  if (next) void analyzeStop(next.record_id, true)
 })
 
 async function decide(category: Category) {
-  if (!detail.value || stopLoading.value || operation.value) return
+  if (!detail.value || stopLoading.value || saving.value || currentSuggesting.value) return
   const id = detail.value.record_id
-  operation.value = 'save'
+  saving.value = true
   saved.value = false
   stopError.value = null
   try {
@@ -323,7 +345,7 @@ async function decide(category: Category) {
   } catch (error) {
     if (selected.value === id) stopError.value = feedback(error, 'Не удалось сохранить решение. Повторите запрос.')
   } finally {
-    operation.value = null
+    saving.value = false
   }
 }
 
@@ -431,6 +453,7 @@ onMounted(() => {
 })
 onBeforeUnmount(() => {
   mounted = false
+  ++stopRequest
   syncPolling()
   window.removeEventListener('popstate', restoreLocation)
   document.removeEventListener('visibilitychange', syncPolling)
@@ -475,7 +498,7 @@ onBeforeUnmount(() => {
             <div class="shift-title">
               <h1>{{ view === 'shift' ? 'Обзор смены' : 'Демонстрация' }} <span class="sr-only">{{ pickerChoice.shift_id }}</span></h1>
               <ShiftPicker :choices="pickerChoices" :current="pickerChoice"
-                :disabled="view === 'shift' ? !!operation : runLoading || startingRun"
+                :disabled="view === 'shift' ? saving : runLoading || startingRun"
                 :error="view === 'shift' && catalogError" @open="loadCatalog" @select="chooseShift" />
             </div>
             <p v-if="pageShift" class="page-meta">
@@ -495,7 +518,7 @@ onBeforeUnmount(() => {
             </div>
             <span v-if="!overviewActivity && pendingStops.length">На разборе <strong>{{ pendingLabel }}</strong></span>
             <span v-else-if="!overviewActivity && shift?.stops.length" class="review-complete"><UiIcon name="check" />Все остановки разобраны</span>
-            <PdfDownload v-if="shift" :build="() => buildShiftReport(shift!)" :disabled="loading || operation === 'save'" />
+            <PdfDownload v-if="shift" :build="() => buildShiftReport(shift!)" :disabled="loading || saving" />
           </div>
           <div v-if="view === 'live'" id="live-report-action" class="review-progress"></div>
         </header>
@@ -542,10 +565,10 @@ onBeforeUnmount(() => {
             <ShiftTimeline :shift="shift" :selected="selected" @select="openStop" />
             <StopReviewSection journal-heading-id="stop-log-heading" detail-heading-id="stop-heading"
               :rows="journalRows" :selected="selected" :review="stopReview" :loading="stopLoading"
-              :busy="operation === 'suggest'" empty-journal="За смену остановок не было." @select="openStop">
+              :busy="currentSuggesting" empty-journal="За смену остановок не было." @select="openStop">
               <template v-if="detail && stopReview" #actions>
                 <StopDecisionActions :detail="detail" :explanation="stopReview.explanation"
-                  :loading="stopLoading" :suggesting="operation === 'suggest'" :saving="operation === 'save'" :saved="saved"
+                  :loading="stopLoading" :suggesting="currentSuggesting" :saving="saving" :saved="saved"
                   :error="stopError" @suggest="suggest" @decide="decide" />
               </template>
               <template #empty-detail>
