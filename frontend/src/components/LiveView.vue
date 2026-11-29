@@ -269,7 +269,8 @@ function eventTitle(event: RunEvent) {
             {{ !run ? (starting ? 'Запуск' : 'До запуска') : run.finished ? 'Прогон завершён' : run.state ? stateLabels[run.state] : 'До первого события' }}
           </span>
         </div>
-        <Teleport to="#live-report-action">
+        <!-- При повторном входе данные уже загружены, и шапка с кнопкой создаются за одно обновление Vue. -->
+        <Teleport defer to="#live-report-action">
           <PdfDownload v-if="hasProtocol" :build="buildProtocol" />
         </Teleport>
         <button type="button" class="button run-action" :class="replayActive ? 'secondary' : 'primary'"
