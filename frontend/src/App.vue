@@ -14,6 +14,8 @@ import StopDecisionActions from './components/StopDecisionActions.vue'
 import type { StopJournalRow } from './components/StopJournal.vue'
 import StopReviewSection from './components/StopReviewSection.vue'
 import UiIcon from './components/UiIcon.vue'
+import PdfDownload from './components/PdfDownload.vue'
+import { buildShiftReport } from './pdf/shift'
 
 type View = 'shift' | 'live' | 'report'
 function currentView(query: URLSearchParams): View {
@@ -43,27 +45,41 @@ const shiftError = ref<string | null>(null)
 const stopError = ref<string | null>(null)
 const operation = ref<'suggest' | 'save' | null>(null)
 const suggestingId = ref<string | null>(null)
+const overviewActivity = computed(() => {
+  if (suggestingId.value) return {
+    title: 'Идёт анализ остановки ' + suggestingId.value,
+    description: 'Сопоставляем сообщение станка и заметку мастера.',
+  }
+  if (loading.value && !shiftError.value) return shift.value
+    ? { title: 'Собираем журнал остановок', description: 'Загружаем сообщения станка и заметки мастера.' }
+    : { title: 'Собираем сводку смены', description: 'Получаем выпуск, время работы и показатели OEE.' }
+  return null
+})
 const attempted = new Set<string>()
 const saved = ref(false)
 const run = ref<RunSnapshot | null>(null)
+const latestGlobalRun = ref<RunSnapshot | null>(null)
 const liveShift = ref<ShiftSummary | null>(null)
 const catalog = ref<ShiftChoice[]>([])
 const catalogError = ref(false)
 let fetchingCatalog = false
 const choices = ref<ShiftChoice[]>([])
 const requestedLiveShift = ref(initialQuery.has('shift') ? overviewShift : null)
+function sameShift(candidate: ShiftChoice | null, choice: ShiftChoice) {
+  return candidate?.shift_id === choice.shift_id && candidate.machine_id === choice.machine_id
+}
 const liveChoice = computed(() => {
-  if (!run.value) return firstShift
   const requested = requestedLiveShift.value
-  if (run.value.finished && requested && choices.value.some(item => item.shift_id === requested.shift_id && item.machine_id === requested.machine_id)) return requested
-  return run.value
+  if (requested && choices.value.some(item => sameShift(item, requested))) return requested
+  return latestGlobalRun.value ?? firstShift
 })
-const showingRun = computed(() => run.value?.shift_id === liveChoice.value.shift_id && run.value.machine_id === liveChoice.value.machine_id ? run.value : null)
+const showingRun = computed(() => sameShift(run.value, liveChoice.value) ? run.value : null)
 const pageShift = computed(() => view.value === 'shift' ? shift.value :
   [liveShift.value, shift.value].find(item => item?.machine_id === liveChoice.value.machine_id && item.shift_id === liveChoice.value.shift_id))
 const pickerChoice = computed(() => view.value === 'live' ? liveChoice.value : overviewShift)
 const pickerChoices = computed(() => view.value === 'shift' ? catalog.value : choices.value.length ? choices.value : [firstShift])
 let optionsForRun = ''
+let historyCheckedFor: string | undefined
 const events = ref<RunEvent[]>([])
 const diagnostics = ref<RunDiagnostic[]>([])
 const runModelResults = computed(() => diagnostics.value.filter(entry =>
@@ -87,6 +103,7 @@ const zeroReasons = computed(() => reasons.value.filter(reason => reason.key !==
 const journalRows = computed<StopJournalRow[]>(() => (shift.value?.stops ?? []).map(stop => {
   const row = { id: stop.record_id, start: stop.start, end: stop.end, durationSeconds: stop.duration_seconds }
   if (stop.decision) return { ...row, category: stop.decision, state: 'confirmed', status: 'Подтверждено' }
+  if (stop.record_id === suggestingId.value) return { ...row, state: 'pending', status: 'Идёт анализ' }
   if (stop.needs_clarification) return { ...row, state: 'clarify', status: 'Нужно уточнение' }
   if (stop.suggested_category) return { ...row, category: stop.suggested_category, state: 'proposed', status: 'Вероятная причина' }
   return { ...row, state: 'pending', status: 'Требует проверки' }
@@ -107,7 +124,6 @@ let diagnosticsPending = false
 let replayTimer: ReturnType<typeof setTimeout> | undefined
 let mounted = false
 let pollGeneration = 0
-
 function viewUrl(target: View) {
   if (target === 'report') return reportReturnUrl ?? '/?view=report'
   if (view.value === 'report') return target === 'shift' ? '/' : '/?view=live'
@@ -143,7 +159,7 @@ function showView(next: View) {
     window.scrollTo({ top: 0 })
     return
   }
-  if (next === 'live') requestedLiveShift.value = overviewShift
+  if (next === 'live') requestedLiveShift.value = initialQuery.has('shift') ? overviewShift : null
   window.history.pushState(null, '', viewUrl(next))
   view.value = next
   window.scrollTo({ top: 0 })
@@ -322,11 +338,12 @@ function selectRun(next: RunSnapshot | null) {
 }
 
 async function startRun(choice: ShiftChoice = firstShift) {
-  if (startingRun.value || (run.value?.web_managed && !run.value.finished)) return
+  if (startingRun.value || (showingRun.value?.web_managed && !showingRun.value.finished)) return
   startingRun.value = true
   startError.value = ''
   try {
     await api.startRun(choice)
+    requestedLiveShift.value = choice
     await syncPolling()
   } catch (error) {
     startError.value = error instanceof ApiError && [404, 409, 503].includes(error.status)
@@ -341,32 +358,39 @@ async function pollRun(generation: number) {
   try {
     const latest = await api.latestRun()
     if (generation !== pollGeneration) return
-    if (!latest) {
-      selectRun(null)
-      if (overviewShift.shift_id !== firstShift.shift_id && liveShift.value?.shift_id !== firstShift.shift_id) {
-        const initial = await api.shift(firstShift)
-        if (generation !== pollGeneration) return
-        liveShift.value = initial
-      }
-    } else if (latest.run_id !== run.value?.run_id || !run.value.finished || !events.value.length || diagnosticsPending) {
-      const response = await api.run(latest.run_id, latest.run_id === run.value?.run_id ? replayCursor : 0)
-      const context = [liveShift.value, shift.value].find(item => item?.shift_id === latest.shift_id && item.machine_id === latest.machine_id) ?? await api.shift(latest)
+    const optionsKey = latest ? latest.run_id + '/' + latest.finished : 'initial'
+    if (optionsForRun !== optionsKey) {
+      const options = await api.runOptions()
       if (generation !== pollGeneration) return
-      // Publish a newly discovered run together with its event history and diagnostics.
-      if (run.value && run.value.run_id !== response.snapshot.run_id) requestedLiveShift.value = null
+      choices.value = options
+      optionsForRun = optionsKey
+    }
+    latestGlobalRun.value = latest
+    const choice = liveChoice.value
+    let target = latest
+    if (latest && !sameShift(latest, choice)) {
+      // A new run changes the global id. Between starts the selected shift keeps its history.
+      target = historyCheckedFor === latest.run_id && sameShift(liveShift.value, choice)
+        ? run.value : await api.latestRun(choice)
+      if (generation !== pollGeneration) return
+    }
+    const sameRun = target !== null && target.run_id === run.value?.run_id
+    const needsUpdates = !sameRun || !run.value?.finished || !events.value.length || diagnosticsPending
+    const [context, response] = await Promise.all([
+      [liveShift.value, shift.value].find(item => sameShift(item, choice)) ?? api.shift(choice),
+      target && needsUpdates ? api.run(target.run_id, sameRun ? replayCursor : 0) : null,
+    ])
+    if (generation !== pollGeneration) return
+    if (!target) selectRun(null)
+    else if (response) {
       selectRun(response.snapshot)
-      liveShift.value = context
       replayCursor = response.next_after
       if (response.events.length) events.value = [...events.value, ...response.events]
       diagnostics.value = response.diagnostics ?? []
       diagnosticsPending = response.diagnostics_pending ?? false
     }
-    if (run.value?.finished && optionsForRun !== run.value.run_id) {
-      const options = await api.runOptions()
-      if (generation !== pollGeneration) return
-      choices.value = options
-      optionsForRun = run.value.run_id
-    }
+    liveShift.value = context
+    historyCheckedFor = latest?.run_id
     runError.value = false
     if (run.value?.web_managed && !run.value.finished) startError.value = ''
   } catch {
@@ -395,7 +419,6 @@ watch([view, pageShift], ([current, context]) => {
 watch(view, () => {
   syncPolling()
 }, { immediate: true })
-
 onMounted(() => {
   mounted = true
   if (view.value !== 'report') {
@@ -451,8 +474,8 @@ onBeforeUnmount(() => {
           <div class="heading-copy">
             <div class="shift-title">
               <h1>{{ view === 'shift' ? 'Обзор смены' : 'Демонстрация' }} <span class="sr-only">{{ pickerChoice.shift_id }}</span></h1>
-              <ShiftPicker :choices="pickerChoices" :current="pickerChoice" :total="catalog.length || pickerChoices.length"
-                :disabled="view === 'shift' ? !!operation : runLoading || startingRun || !!(run && !run.finished)"
+              <ShiftPicker :choices="pickerChoices" :current="pickerChoice"
+                :disabled="view === 'shift' ? !!operation : runLoading || startingRun"
                 :error="view === 'shift' && catalogError" @open="loadCatalog" @select="chooseShift" />
             </div>
             <p v-if="pageShift" class="page-meta">
@@ -463,10 +486,18 @@ onBeforeUnmount(() => {
             </p>
             <p v-else class="page-meta">Термопластавтомат {{ overviewShift.machine_id }}</p>
           </div>
-          <div v-if="view === 'shift' && shift?.stops.length" v-auto-animate class="review-progress">
-            <span v-if="pendingStops.length" :key="pendingLabel">На разборе <strong>{{ pendingLabel }}</strong></span>
-            <span v-else class="review-complete"><UiIcon name="check" />Все остановки разобраны</span>
+          <div v-if="view === 'shift'" class="review-progress">
+            <div role="status" aria-atomic="true" class="overview-activity">
+              <template v-if="overviewActivity">
+                <i class="activity-spinner" aria-hidden="true"></i>
+                <div><strong>{{ overviewActivity.title }}</strong><p>{{ overviewActivity.description }}</p></div>
+              </template>
+            </div>
+            <span v-if="!overviewActivity && pendingStops.length">На разборе <strong>{{ pendingLabel }}</strong></span>
+            <span v-else-if="!overviewActivity && shift?.stops.length" class="review-complete"><UiIcon name="check" />Все остановки разобраны</span>
+            <PdfDownload v-if="shift" :build="() => buildShiftReport(shift!)" :disabled="loading || operation === 'save'" />
           </div>
+          <div v-if="view === 'live'" id="live-report-action" class="review-progress"></div>
         </header>
 
         <div v-auto-animate>

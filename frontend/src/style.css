@@ -16,6 +16,7 @@ html { scrollbar-gutter: stable; }
   --break-edge: #a8a598;
   --break-pattern: repeating-linear-gradient(135deg, #faf9f5 0 6px, #c8c4b7 6px 7.5px);
   --text-body: .875rem;
+  --button-height: 41px;
   --text-label: .75rem;
   --text-micro: .625rem;
   --text-section: 1.125rem;
@@ -105,7 +106,7 @@ main:focus { outline: none; }
 .page-meta-loading span:nth-child(2) { inline-size: 14.4em; }
 .page-meta-loading span:nth-child(3) { inline-size: 10.9em; }
 .page-meta .icon { width: 15px; height: 15px; }
-.button { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 41px; padding: 9px 14px; border: 1px solid transparent; border-radius: 10px; font-size: var(--text-body); line-height: 1.35; font-weight: 590; }
+.button { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: var(--button-height); padding: 9px 14px; border: 1px solid transparent; border-radius: 10px; font-size: var(--text-body); line-height: 1.35; font-weight: 590; }
 .button.primary { color: #fff; background: var(--accent); }
 .button.primary:hover:not(:disabled) { background: #9d201a; }
 .button.secondary { color: var(--ink); background: white; border-color: #d5d3cc; }
@@ -113,8 +114,17 @@ main:focus { outline: none; }
 .review-progress { display: flex; align-items: center; flex-wrap: wrap; justify-content: flex-end; gap: 9px 13px; text-align: end; }
 .review-progress > span { display: grid; gap: 2px; color: var(--muted); font-size: var(--text-label); }
 .review-progress strong { font-size: 1rem; color: var(--ink); }
-.review-progress > span { padding: 5px 10px; border-radius: 8px; background: #fbf0dd; }
+.review-progress > span { padding: 5px 10px; border-radius: 8px; }
 .review-progress .review-complete { display: inline-flex; align-items: center; gap: 6px; color: var(--positive); background: #e9f2eb; font-weight: 550; }
+.overview-activity { display: flex; align-items: center; gap: 10px; text-align: start; }
+.overview-activity:not(:has(strong)) { position: absolute; width: 1px; height: 1px; overflow: hidden; }
+.overview-activity strong { font-size: var(--text-body); font-weight: 600; }
+.overview-activity p { color: var(--muted); font-size: var(--text-label); }
+.activity-spinner { width: 16px; height: 16px; flex: none; border: 2px solid #ebd6d3; border-top-color: var(--accent); border-radius: 50%; }
+@media (prefers-reduced-motion: no-preference) {
+  .activity-spinner { animation: overview-spin .9s linear infinite; }
+  @keyframes overview-spin { to { transform: rotate(1turn); } }
+}
 .demo-provenance { margin-top: var(--panel-gap); padding: 6px 14px; border: 1px solid var(--line); border-radius: 12px; background: #fff; color: var(--muted); }
 .demo-provenance .disclosure-toggle { min-height: 32px; padding-block: 5px; color: var(--ink); }
 .demo-provenance dl { display: flex; flex-wrap: wrap; gap: 8px 32px; margin: 5px 0 9px; }
@@ -228,6 +238,7 @@ button.timeline-segment:focus-visible { z-index: 1; }
   .page-heading .shift-title { grid-row: 1; grid-column: 1 / -1; }
   .page-heading .page-meta { grid-row: 2; grid-column: 1 / -1; margin: 0; }
   .review-progress { grid-row: 3; grid-column: 1 / -1; gap: 4px 8px; margin-top: 3px; }
+  .workspace-live .review-progress { min-block-size: 41px; }
   .timeline-heading { margin-bottom: 9px; }
   .legend { column-gap: 11px; }
 }

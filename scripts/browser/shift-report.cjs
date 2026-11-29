@@ -51,7 +51,6 @@ async function checkShiftReport(browser, origin) {
     const causes = page.getByRole('region', { name: 'Простой по причинам' })
     assert.equal(await causes.getByRole('article').count(), 2)
     const nameSort = page.getByRole('columnheader').getByRole('button', { name: 'Смена', exact: true })
-    await nameSort.click()
     const codes = page.getByRole('region', { name: 'Смены', exact: true }).locator('tbody a')
     assert.equal(await codes.first().innerText(), 'S01')
     assert.equal(await codes.last().innerText(), 'S10')

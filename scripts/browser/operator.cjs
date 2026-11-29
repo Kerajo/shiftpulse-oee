@@ -4,6 +4,7 @@ const { resolve } = require('node:path')
 const { parseArgs, promisify } = require('node:util')
 const { chromium } = require('playwright-core')
 const { checkShiftReport } = require('./shift-report.cjs')
+const { checkReplayHistory } = require('./replay-history.cjs')
 
 const { values } = parseArgs({ options: { project: { type: 'string' } } })
 const composeProject = values.project ?? process.env.COMPOSE_PROJECT_NAME
@@ -739,6 +740,7 @@ async function main() {
   const browser = await chromium.launch({ channel: process.env.OEE_BROWSER_CHANNEL || undefined })
   try {
     await checkShiftReport(browser, 'http://' + address)
+    await checkReplayHistory(browser, 'http://' + address)
     const page = await browser.newPage({ viewport: { width: 1440, height: 960 }, locale: 'ru-RU', reducedMotion: 'no-preference' })
     const errors = []
     page.on('pageerror', error => errors.push(error.message))

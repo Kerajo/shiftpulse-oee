@@ -178,8 +178,9 @@ export const api = {
   decide: (shift: ShiftChoice, id: string, category: Category) => request<unknown>(`${stopPath(shift, id)}/decision`, 'PUT', { category }),
   startRun: (shift: ShiftChoice) => request<RunSnapshot>('/api/runs/start', 'POST', shift),
   runOptions: () => request<ShiftChoice[]>('/api/runs/options'),
-  latestRun: async () => {
-    const result = await request<RunSnapshot | { snapshot: RunSnapshot | null } | null>('/api/runs/latest')
+  latestRun: async (shift?: ShiftChoice) => {
+    const query = shift ? '?' + new URLSearchParams({ machine_id: shift.machine_id, shift_id: shift.shift_id }) : ''
+    const result = await request<RunSnapshot | { snapshot: RunSnapshot | null } | null>('/api/runs/latest' + query)
     return result && 'snapshot' in result ? result.snapshot : result
   },
   run: (id: string, after: number) => request<RunResponse>(`/api/runs/${encodeURIComponent(id)}?after=${after}`),

@@ -4,18 +4,14 @@ import { ChevronRight, CirclePause } from '@lucide/vue'
 import { reportOverviewUrl } from '../api'
 import { minutes, number, percent } from '../format'
 import type { ReportMetrics, ReportShift } from '../reportApi'
+import { orderShifts, highestRejectShifts } from '../reportPresentation'
 
 const props = defineProps<{ totals: ReportMetrics; shifts: ReportShift[]; downtime: string }>()
-const rows = computed(() => [...props.shifts].sort((a, b) =>
-  Date.parse(a.start) - Date.parse(b.start) || a.shift_id.localeCompare(b.shift_id, 'ru', { numeric: true })
-  || a.machine_id.localeCompare(b.machine_id)))
+const rows = computed(() => orderShifts(props.shifts, 'start', 'asc'))
 const longest = computed(() => rows.value.reduce((value, row) => Math.max(value, row.downtime_seconds), 0))
 const averageSeconds = computed(() => rows.value.length ? props.totals.downtime_seconds / rows.value.length : 0)
 const peakRows = computed(() => rows.value.filter(row => row.downtime_seconds === longest.value))
-const highestRejects = computed(() => rows.value
-  .filter((row): row is ReportShift & { reject_ratio: number } => row.reject_ratio !== null && row.rejected > 0)
-  .sort((a, b) => b.reject_ratio - a.reject_ratio || b.rejected - a.rejected)
-  .slice(0, 3))
+const highestRejects = computed(() => highestRejectShifts(rows.value))
 // Two evenly spaced ticks with readable minute values for the selected period.
 const interval = computed(() => {
   const step = Math.max(1, longest.value / 120)

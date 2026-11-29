@@ -4,6 +4,9 @@ import { ChevronRight, RadioTower } from '@lucide/vue'
 import { reportOverviewUrl } from '../api'
 import { date, duration, minutes, percent, range } from '../format'
 import { getShiftReport, type ShiftReportData } from '../reportApi'
+import { reasonsByMachine, type ReportSort, type SortDirection } from '../reportPresentation'
+import { buildPeriodReport } from '../pdf/period'
+import PdfDownload from './PdfDownload.vue'
 import PeriodCalculations from './PeriodCalculations.vue'
 import DisclosurePanel from './DisclosurePanel.vue'
 import ChoicePicker from './ChoicePicker.vue'
@@ -11,16 +14,25 @@ import ShiftOverview, { type PeriodSummary } from './ShiftOverview.vue'
 import MachineDowntime from './MachineDowntime.vue'
 import DowntimeReasonRow from './DowntimeReasonRow.vue'
 import ReportPeriodChart from './ReportPeriodChart.vue'
-import ReportShiftTable, { type ReportSort, type SortDirection } from './ReportShiftTable.vue'
+import ReportPeriodPicker, { type ReportPeriod } from './ReportPeriodPicker.vue'
+import ReportShiftTable from './ReportShiftTable.vue'
 
 const query = new URLSearchParams(location.search)
 const from = ref(query.get('from') || '')
 const to = ref(query.get('to') || '')
+const requestedPeriod = query.get('period')
+const selectedPeriod = ref<ReportPeriod | null>(
+  from.value || to.value
+    ? (requestedPeriod === 'day' || requestedPeriod === 'week' || requestedPeriod === 'month' ? requestedPeriod : 'custom')
+    : null,
+)
 const machine = ref(query.get('machine_id') || '')
 const keys: ReportSort[] = ['shift_id', 'start', 'oee', 'plan_ratio', 'downtime_seconds']
 const initialSort = query.get('sort') as ReportSort
-const sort = ref<ReportSort>(keys.includes(initialSort) ? initialSort : 'start')
-const direction = ref<SortDirection>(query.get('dir') === 'asc' ? 'asc' : 'desc')
+const sort = ref<ReportSort>(keys.includes(initialSort) ? initialSort : 'shift_id')
+const initialDirection = query.get('dir')
+const direction = ref<SortDirection>(initialDirection === 'asc' || initialDirection === 'desc'
+  ? initialDirection : keys.includes(initialSort) ? 'desc' : 'asc')
 const report = ref<ShiftReportData | null>(null)
 const available = ref<ShiftReportData['available']>({ machine_ids: [], date_from: null, date_to: null })
 const machineOptions = computed(() => [
@@ -45,41 +57,27 @@ const periodMetrics = computed<PeriodSummary | null>(() => {
   }
 })
 const partial = computed(() => report.value?.shifts.filter(shift => shift.missing_seconds > 0) ?? [])
-const machineReasons = computed(() => {
-  const data = report.value
-  if (!data) return []
-  const categories = [...data.reasons].sort((a, b) => b.duration_seconds - a.duration_seconds)
-  return data.machines.map(machine => {
-    const rows = categories.map(({ category, stops }) => {
-      const records = stops.filter(stop => stop.machine_id === machine.machine_id)
-      return { category, key: machine.machine_id + '-' + category, stops: records,
-        seconds: records.reduce((sum, stop) => sum + stop.duration_seconds, 0) }
-    })
-    return { machine, reasons: rows }
-  })
-})
+const machineReasons = computed(() => report.value ? reasonsByMachine(report.value) : [])
 const reasonScale = computed(() => Math.max(1, ...machineReasons.value.map(group => group.machine.downtime_seconds)))
 const compareOpen = ref(false)
 const selectedReason = ref<string | null>(null)
-const period = computed(() => {
-  const start = new Date((from.value || available.value.date_from) + 'T12:00:00Z')
-  const end = new Date((to.value || available.value.date_to) + 'T12:00:00Z')
-  const formatter = new Intl.DateTimeFormat('ru-RU', { dateStyle: 'medium', timeZone: 'UTC' })
-  if (from.value && !to.value && Number.isFinite(+start)) return 'С ' + formatter.format(start)
-  if (!from.value && to.value && Number.isFinite(+end)) return 'По ' + formatter.format(end)
-  if (!Number.isFinite(+start) || !Number.isFinite(+end) || start > end) return ''
-  return formatter.formatRange(start, end)
-})
 const ratio = (value: number | null) => value === null ? '—' : percent(value)
 const comparisonRates = [
   { key: 'oee', label: 'OEE' },
   { key: 'plan_ratio', label: 'Выполнение плана' },
 ] as const
 
+function exportPeriod() {
+  if (!report.value || loading.value) throw new Error('Дождитесь загрузки отчёта.')
+  return buildPeriodReport(report.value, {
+    from: from.value, to: to.value, machine: machine.value, sort: sort.value, direction: direction.value,
+  })
+}
+
 function syncUrl() {
   const url = new URL(location.href)
-  const values = { from: from.value, to: to.value, machine_id: machine.value,
-    sort: sort.value === 'start' ? '' : sort.value, dir: direction.value === 'asc' ? 'asc' : '' }
+  const values = { from: from.value, to: to.value, period: selectedPeriod.value === 'custom' ? '' : selectedPeriod.value, machine_id: machine.value,
+    sort: sort.value === 'shift_id' ? '' : sort.value, dir: direction.value }
   for (const [key, value] of Object.entries(values)) {
     if (value) url.searchParams.set(key, value)
     else url.searchParams.delete(key)
@@ -92,7 +90,14 @@ function changeSort(key: ReportSort) {
   syncUrl()
 }
 function reset() {
+  selectedPeriod.value = null
   from.value = ''; to.value = ''; machine.value = ''
+}
+function selectPeriod(preset: ReportPeriod | null, start: string, end: string) {
+  selectedPeriod.value = preset
+  from.value = start
+  to.value = end
+  syncUrl()
 }
 
 // A return link loads a fresh page; the browser Back button may reuse the old one.
@@ -151,18 +156,20 @@ onBeforeUnmount(() => window.removeEventListener('pageshow', restored))
   <div class="shift-report" @click.capture="rememberLink">
     <header class="report-heading">
       <div><h1>Отчёт по сменам</h1>
-        <p v-if="!invalidRange && period" class="muted">{{ period }}
-          <span v-if="report && !loading"> · Смен: {{ report.totals.shift_count }} · Станков: {{ report.machines.length }}</span>
+        <p class="muted">
+          <span v-if="!invalidRange && report && !loading">Смен: {{ report.totals.shift_count }} · Станков: {{ report.machines.length }}</span>
         </p>
       </div>
       <div class="filters" role="group" aria-label="Фильтры отчёта">
-        <label>Дата начала<input v-model="from" type="date" :aria-invalid="invalidRange" /></label>
-        <label>Дата окончания<input v-model="to" type="date" :aria-invalid="invalidRange" /></label>
-        <div class="machine-filter"><span>Станок</span>
+        <button type="button" class="text-button reset-filters" :disabled="!filtersActive" @click="reset">Сбросить фильтры</button>
+        <ReportPeriodPicker :selected="selectedPeriod" :from="from" :to="to" :first-day="available.date_from"
+          :last-day="available.date_to" @select="selectPeriod" />
+        <div class="machine-filter"><span class="sr-only">Станок</span>
           <ChoicePicker :choices="machineOptions" :value="machine" :display="machine || 'Все станки'"
             :label="'Станок: ' + (machine || 'Все станки')" group-label="Станки" @select="machine = $event" />
         </div>
-        <button v-if="filtersActive && (!report || loading || report.totals.shift_count)" class="text-button" @click="reset">Сбросить фильтры</button>
+        <PdfDownload class="period-download" :build="exportPeriod"
+          :disabled="loading || !totals?.shift_count" />
       </div>
     </header>
 
@@ -174,7 +181,7 @@ onBeforeUnmount(() => window.removeEventListener('pageshow', restored))
       <span class="skeleton" aria-hidden="true"></span><span class="skeleton" aria-hidden="true"></span>
     </div>
     <section v-else-if="!totals?.shift_count" class="surface empty">
-      <h2>За этот период смен нет</h2><button v-if="filtersActive" class="button secondary" @click="reset">Сбросить фильтры</button>
+      <h2>За этот период смен нет</h2>
     </section>
     <template v-else-if="report && totals && periodMetrics">
       <ReportPeriodChart :totals="totals" :shifts="report.shifts" :downtime="duration(totals.downtime_seconds)" />
@@ -262,14 +269,14 @@ onBeforeUnmount(() => window.removeEventListener('pageshow', restored))
 <style scoped>
 .shift-report { display: grid; gap: var(--panel-gap); min-width: 0; container: report / inline-size; }
 .report-heading { display: flex; flex-wrap: wrap; align-items: end; justify-content: space-between; gap: 12px 24px; }
-.report-heading p { margin-block-start: 4px; }
-.filters { display: flex; flex-wrap: wrap; align-items: end; gap: 8px; }
-.filters label, .machine-filter { display: grid; gap: 3px; font-size: var(--text-label); color: var(--muted); }
+.report-heading p { margin-block-start: 4px; min-block-size: 1.5em; }
+.filters { display: flex; flex-wrap: wrap; align-items: start; gap: 8px; max-width: 100%; }
+.filters :deep(.shift-trigger), .filters .reset-filters { min-height: var(--button-height); }
+.reset-filters { justify-self: start; text-align: start; }
+.reset-filters:disabled { visibility: hidden; }
 .machine-filter { width: 150px; max-width: 100%; min-width: 0; }
 .machine-filter :deep(.shift-picker) { width: 100%; min-width: 0; }
 .machine-filter :deep(.picker-panel) { width: 100%; }
-.machine-filter :deep(.shift-trigger) { min-height: 36px; }
-.filters input, .filters select { min-width: 0; max-width: 100%; padding: 7px 9px; min-height: 36px; color: var(--ink); background: white; border: 1px solid var(--line); border-radius: 8px; font: inherit; font-size: var(--text-body); }
 .section, .empty { padding: var(--panel-pad-y) var(--panel-pad-x); }
 .loading-story { display: grid; grid-template-columns: 1fr 2fr; gap: 28px; min-height: 278px; align-items: center; padding: 24px var(--panel-pad-x); }
 .skeleton { display: block; height: 80px; border-radius: 8px; background: var(--canvas); }
@@ -327,6 +334,9 @@ onBeforeUnmount(() => window.removeEventListener('pageshow', restored))
 }
 @container report (max-width: 480px) {
   .filters { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); width: 100%; }
+  .period-filter { grid-column: 1; grid-row: 1; }
+  .machine-filter { justify-self: end; }
+  .period-download { grid-column: 2; grid-row: 1; justify-self: end; }
   .loading-story { min-height: 420px; grid-template-columns: 1fr; }
 }
 </style>

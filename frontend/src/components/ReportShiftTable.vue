@@ -4,27 +4,15 @@ import { ArrowDown, ArrowUp, ArrowUpDown, Check, ChevronRight, RadioTower } from
 import { reportOverviewUrl } from '../api'
 import { date, minutes, percent } from '../format'
 import type { ReportShift } from '../reportApi'
-
-export type ReportSort = 'shift_id' | 'start' | 'oee' | 'plan_ratio' | 'downtime_seconds'
-export type SortDirection = 'asc' | 'desc'
+import { orderShifts, type ReportSort, type SortDirection } from '../reportPresentation'
 
 const props = defineProps<{ shifts: ReportShift[]; sort: ReportSort; direction: SortDirection }>()
 const emit = defineEmits<{ sort: [key: ReportSort] }>()
 const sortHeaders = { shift_id: 'Смена', start: 'Дата', oee: 'OEE', plan_ratio: 'Выполнение плана', downtime_seconds: 'Простой' } as const
-const nameOrder = new Intl.Collator('ru', { numeric: true })
 const valueHeaders = ['oee', 'plan_ratio', 'downtime_seconds'] as const
 const shiftKey = (shift: ReportShift) => shift.machine_id + '/' + shift.shift_id
 const ratio = (value: number | null) => value === null ? '—' : percent(value)
-const ordered = computed(() => [...props.shifts].sort((a, b) => {
-  const key = props.sort
-  if (key === 'shift_id') return nameOrder.compare(a.shift_id, b.shift_id) * (props.direction === 'asc' ? 1 : -1) || a.machine_id.localeCompare(b.machine_id)
-  const x = key === 'start' ? Date.parse(a.start) : a[key]
-  const y = key === 'start' ? Date.parse(b.start) : b[key]
-  if (x === null && y !== null) return 1
-  if (y === null && x !== null) return -1
-  const delta = x !== null && y !== null ? x - y : 0
-  return delta * (props.direction === 'desc' ? -1 : 1) || a.shift_id.localeCompare(b.shift_id) || a.machine_id.localeCompare(b.machine_id)
-}))
+const ordered = computed(() => orderShifts(props.shifts, props.sort, props.direction))
 function ariaSort(key: ReportSort) {
   return props.sort === key ? props.direction === 'desc' ? 'descending' : 'ascending' : undefined
 }

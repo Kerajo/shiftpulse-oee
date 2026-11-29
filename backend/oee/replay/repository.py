@@ -154,8 +154,12 @@ def snapshot(run: ReplayRun) -> dict:
     }
 
 
-def latest_run(session: Session) -> dict | None:
-    run = session.scalar(select(ReplayRun).order_by(ReplayRun.created_at.desc(), ReplayRun.run_id.desc()).limit(1))
+def latest_run(session: Session, shift: tuple[str, str] | None = None) -> dict | None:
+    query = select(ReplayRun)
+    if shift is not None:
+        machine_id, shift_id = shift
+        query = query.where(ReplayRun.machine_id == machine_id, ReplayRun.shift_id == shift_id)
+    run = session.scalar(query.order_by(ReplayRun.created_at.desc(), ReplayRun.run_id.desc()).limit(1))
     return snapshot(run) if run is not None else None
 
 

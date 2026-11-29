@@ -11,7 +11,7 @@ from oee.data.report import get_shift_report
 from oee.data.repository import get_stop_detail, import_s01, save_decision, save_suggestion, store_shift
 from oee.domain.shift import ShiftHeader, Suggestion, stop_detail, summarize
 from oee.replay import diagnostics
-from oee.replay.repository import ReplayConflict, accept_event, run_updates
+from oee.replay.repository import ReplayConflict, accept_event, latest_run, run_updates
 from oee.replay.schedule import INITIAL_DISPLAY_SECONDS, build_events
 from oee.replay.worker import ReplayWorker, start_web_replay
 
@@ -269,7 +269,7 @@ def test_web_replay_reuses_active_run_and_resumes_from_saved_cursor(s01_dir: Pat
     engine.dispose()
 
 
-def test_next_shift_requires_completed_s01_and_replays_only_its_records(s01_dir):
+def test_any_shift_can_start_first_and_replays_only_its_records(s01_dir):
     for path in s01_dir.glob("*.csv"):
         source = path.read_text(encoding="utf-8-sig")
         extra = source.split("\n", 1)[1].replace("TPA-01,S01,", "TPA-02,S10,")
@@ -287,15 +287,21 @@ def test_next_shift_requires_completed_s01_and_replays_only_its_records(s01_dir)
         summary = store_shift(session, load_shift(s01_dir, header))
         assert summary["missing_seconds"] == 600
         assert summary["coverage"] == pytest.approx(5 / 6)
-        with pytest.raises(ReplayConflict, match="Сначала"):
-            start_web_replay(session, 60, "TPA-02", "S10")
-        start_web_replay(session, 60)
-        with pytest.raises(ReplayConflict, match="Сейчас"):
-            start_web_replay(session, 60, "TPA-02", "S10")
+        advanced_id = start_web_replay(session, 60, "TPA-02", "S10")["run_id"]
+        session.get(ReplayRun, advanced_id).created_at -= timedelta(minutes=2)
+        first_id = start_web_replay(session, 60)["run_id"]
+        session.get(ReplayRun, first_id).created_at -= timedelta(minutes=1)
+        assert start_web_replay(session, 60, "TPA-02", "S10")["run_id"] == advanced_id
     worker.advance(datetime.now(timezone.utc) + timedelta(days=1))
     with Session(engine) as session, session.begin():
+        assert run_updates(session, advanced_id, 0)["snapshot"]["finished"]
         run_id = start_web_replay(session, 60, "TPA-02", "S10")["run_id"]
         assert start_web_replay(session, 60, "TPA-02", "S10")["run_id"] == run_id
+        assert latest_run(session)["run_id"] == run_id
+        previous = latest_run(session, ("TPA-01", "S01"))
+        assert previous["run_id"] == first_id and previous["finished"]
+        assert run_updates(session, previous["run_id"], 0)["events"][-1]["type"] == "shift_finished"
+        assert latest_run(session, ("TPA-01", "S10")) is None
     worker.advance(datetime.now(timezone.utc) + timedelta(days=1))
     with Session(engine) as session:
         result = run_updates(session, run_id, 0)
@@ -303,6 +309,10 @@ def test_next_shift_requires_completed_s01_and_replays_only_its_records(s01_dir)
         assert result["snapshot"]["produced"] == summary["produced"]
         assert all(event["shift_id"] == "S10" for event in result["events"])
         assert any(event.get("state") == "NO_SIGNAL" for event in result["events"])
+        session.get(ReplayRun, run_id).created_at -= timedelta(seconds=1)
+        restarted = start_web_replay(session, 60, "TPA-02", "S10")
+        assert restarted["run_id"] != run_id
+        assert latest_run(session, ("TPA-02", "S10"))["run_id"] == restarted["run_id"]
     engine.dispose()
 
 

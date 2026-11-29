@@ -2,7 +2,7 @@
 import { nextTick, onBeforeUnmount, onMounted, ref, useId, watch } from 'vue'
 import UiIcon from './UiIcon.vue'
 
-type Choice = { value: string; label: string; detail?: string }
+type Choice = { value: string; label: string; detail?: string; subtitle?: string }
 const props = defineProps<{
   choices: Choice[]; value: string; display: string; label: string; groupLabel: string
   prefix?: string; hint?: string; disabled?: boolean
@@ -87,6 +87,7 @@ onBeforeUnmount(() => {
         <button v-for="choice in choices" :key="choice.value" type="button"
           :aria-current="choice.value === value" @click="choose(choice)">
           <strong>{{ choice.label }}</strong>
+          <span v-if="choice.subtitle" class="choice-subtitle">{{ choice.subtitle }}</span>
           <span v-if="choice.detail" class="machine-code">{{ choice.detail }}</span>
           <UiIcon v-if="choice.value === value" name="check" />
         </button>
@@ -114,6 +115,9 @@ onBeforeUnmount(() => {
 .picker-panel p { padding: 6px; color: var(--muted); font-size: var(--text-label); }
 .picker-panel button { display: grid; grid-template-columns: max-content 1fr 14px; align-items: center; gap: 8px; width: 100%; padding: 8px 10px; border: 0; border-radius: 6px; background: transparent; text-align: start; line-height: 1.3; }
 .picker-panel strong { font-weight: 550; }
+.picker-panel button:has(.choice-subtitle) { grid-template-columns: minmax(0, 1fr) 14px; row-gap: 3px; }
+.choice-subtitle { grid-column: 1; grid-row: 2; color: var(--muted); font-size: var(--text-label); }
+.picker-panel button:has(.choice-subtitle) .icon { grid-column: 2; grid-row: 1 / 3; }
 .machine-code { font-size: var(--text-label); color: var(--muted); }
 .picker-panel .icon { grid-column: 3; width: 14px; height: 14px; }
 .picker-panel button:is(:hover, :focus-visible, [aria-current=true]) { background: var(--accent-tint); }

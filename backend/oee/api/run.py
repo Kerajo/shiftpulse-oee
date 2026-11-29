@@ -7,10 +7,9 @@ from sqlalchemy.orm import Session
 
 from oee.api.schemas import RunSnapshot, RunUpdates, ShiftChoice, error
 from oee.data.models import ShiftRecord
-from oee.domain.shift import MACHINE_ID, SHIFT_ID
 from oee.db import get_session
 from oee.replay.repository import ReplayConflict, ReplayShiftNotFound, latest_run, run_updates
-from oee.replay.worker import configured_speed, first_shift_finished, start_web_replay
+from oee.replay.worker import configured_speed, start_web_replay
 
 router = APIRouter(tags=["Прогоны"])
 DatabaseSession = Annotated[Session, Depends(get_session)]
@@ -19,16 +18,14 @@ DatabaseSession = Annotated[Session, Depends(get_session)]
 @router.get("/api/runs/options", response_model=list[ShiftChoice], summary="Доступные смены для запуска")
 def run_options(session: DatabaseSession) -> list:
     query = select(ShiftRecord.machine_id, ShiftRecord.shift_id).order_by(ShiftRecord.shift_id, ShiftRecord.machine_id)
-    if not first_shift_finished(session):
-        query = query.where(ShiftRecord.machine_id == MACHINE_ID, ShiftRecord.shift_id == SHIFT_ID)
     return [dict(row) for row in session.execute(query).mappings()]
 
 
 @router.post(
     "/api/runs/start", response_model=RunSnapshot, summary="Запустить демонстрацию выбранной смены",
-    description="Первый прогон — S01. После его завершения можно выбрать смену из /api/runs/options. Без тела запроса запускается S01.",
+    description="Можно выбрать любую смену из /api/runs/options. Без тела запроса запускается S01.",
     responses={404: error("Режим demo выключен или смена не загружена."),
-               409: error("Сначала завершите текущий прогон или S01."), 503: error("Некорректная настройка скорости эмулятора.")},
+               409: error("Конфликт событий прогона."), 503: error("Некорректная настройка скорости эмулятора.")},
 )
 def start_run(session: DatabaseSession, choice: ShiftChoice | None = None) -> dict:
     if os.getenv("OEE_MODE") != "demo":
@@ -49,10 +46,18 @@ def start_run(session: DatabaseSession, choice: ShiftChoice | None = None) -> di
 
 @router.get(
     "/api/runs/latest", response_model=RunSnapshot | None, summary="Получить последний начатый прогон",
-    description="До первого события эмулятора возвращает null.",
+    description="Укажите станок и смену, чтобы получить их последний прогон. Без фильтров возвращается последний "
+                "прогон по всем сменам. Если подходящих прогонов ещё нет, возвращается null.",
 )
-def read_latest_run(session: DatabaseSession) -> dict | None:
-    return latest_run(session)
+def read_latest_run(
+    session: DatabaseSession,
+    machine_id: Annotated[str | None, Query(min_length=1, max_length=100)] = None,
+    shift_id: Annotated[str | None, Query(min_length=1, max_length=100)] = None,
+) -> dict | None:
+    if (machine_id is None) != (shift_id is None):
+        raise HTTPException(422, "Укажите станок и смену вместе.")
+    shift = (machine_id, shift_id) if machine_id is not None and shift_id is not None else None
+    return latest_run(session, shift)
 
 
 @router.get(

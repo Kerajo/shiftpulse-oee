@@ -4,6 +4,8 @@ import { categoryLabels, overviewUrl, stateLabels, type MachineState, type RunDi
 import { displayExplanation, duration, minutes, number, percent, time } from '../format'
 import { readFastMotion } from '../motion'
 import { getRunProgress } from '../runProgress'
+import { liveReport } from '../pdf/live'
+import PdfDownload from './PdfDownload.vue'
 import JournalPanel from './JournalPanel.vue'
 import ShiftOverview from './ShiftOverview.vue'
 import ShiftTimeline from './ShiftTimeline.vue'
@@ -225,6 +227,16 @@ const runShift = computed(() => {
   return shift && shift.machine_id === context.machine_id && shift.shift_id === context.shift_id ? shift : null
 })
 const progress = computed(() => getRunProgress(props.run, props.events, runShift.value))
+const hasProtocol = computed(() => props.events.length > 0 && progress.value !== null)
+function buildProtocol() {
+  if (!props.run || !runShift.value || !progress.value || !hasProtocol.value) {
+    throw new Error('Первое событие ещё не поступило.')
+  }
+  return liveReport({
+    run: props.run, shift: runShift.value, progress: progress.value, stops: journalRows.value,
+    diagnostics: diagnosticRows.value, disconnected: props.error,
+  })
+}
 
 const liveReadings = computed(() => !props.run?.finished ? {
   produced: props.run?.produced ?? 0, availability: progress.value?.availability ?? null,
@@ -257,12 +269,15 @@ function eventTitle(event: RunEvent) {
             {{ !run ? (starting ? 'Запуск' : 'До запуска') : run.finished ? 'Прогон завершён' : run.state ? stateLabels[run.state] : 'До первого события' }}
           </span>
         </div>
-          <button type="button" class="button" :class="replayActive ? 'secondary' : 'primary'"
-            :disabled="error || starting || replayActive" @click="emit('start')">
-            <UiIcon v-if="replayActive" name="live" />
-            <UiIcon v-else name="play" />
-            {{ startLabel }}
-          </button>
+        <Teleport to="#live-report-action">
+          <PdfDownload v-if="hasProtocol" :build="buildProtocol" />
+        </Teleport>
+        <button type="button" class="button run-action" :class="replayActive ? 'secondary' : 'primary'"
+          :disabled="error || starting || replayActive" @click="emit('start')">
+          <UiIcon v-if="replayActive" name="live" />
+          <UiIcon v-else name="play" />
+          {{ startLabel }}
+        </button>
       </header>
       <p v-if="startError" class="start-error text-error" role="alert">{{ startError }}</p>
 
@@ -347,7 +362,7 @@ function eventTitle(event: RunEvent) {
   display: flex; align-items: center; justify-content: space-between; gap: 12px;
 }
 .board-header { display: grid; grid-template-columns: minmax(0, 1fr) 13rem; }
-.board-header .button { inline-size: min(100%, 13rem); }
+.run-action { inline-size: min(100%, 13rem); }
 .board-title { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 14px; }
 .live-status.NO_SIGNAL i { background: #aa94cf; }
 .start-error { margin-top: 10px; line-height: 1.5; }
