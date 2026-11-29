@@ -2,7 +2,7 @@
 
 ShiftPulse помогает мастеру увидеть выпуск годных деталей, проверить эффективность термопластавтомата (OEE) и разобраться в причинах остановок. Проект для кейса 2 AI Industry Hackathon включает обзор одной смены, эмулятор станка и сравнительный отчёт по сменам S01–S10.
 
-**[Схема базы данных — таблицы, поля и связи](docs/database-schema.md)** · [Структура проекта](#структура-проекта) · [Быстрый запуск](#быстрый-запуск)
+**[Схема базы данных](#схема-базы-данных)** · [Структура проекта](#структура-проекта) · [Быстрый запуск](#быстрый-запуск)
 
 ## Почему выбран этот стек
 
@@ -17,6 +17,75 @@ ShiftPulse помогает мастеру увидеть выпуск годн�
 | OpenAI Responses API | Модель сопоставляет сообщение станка с заметкой мастера. Сервер проверяет цитаты в ответе, а мастер подтверждает причину. Расчёт выпуска и OEE выполняется по производственным данным. Для автономной проверки есть локальный классификатор. |
 | pdfmake | Формирует PDF в браузере по данным выбранной смены, текущего прогона или отфильтрованного периода. Встроенные шрифты поддерживают кириллицу. |
 | Docker Compose и Nginx | Compose запускает БД, миграции, API и веб-интерфейс в нужном порядке. Nginx отдаёт интерфейс и направляет запросы к API с одного адреса. |
+
+## Схема базы данных
+
+В PostgreSQL пять прикладных таблиц. Смену определяет пара `machine_id` и `shift_id`. Каждое воспроизведение смены получает свой `run_id`, поэтому у каждого прогона своя история событий и разбора.
+
+На схеме `PK` обозначает первичный ключ, `FK` — внешний. Если у таблицы несколько полей с пометкой `PK`, они образуют один составной ключ.
+
+```mermaid
+erDiagram
+    shifts ||--o{ stop_reviews : "решения по остановкам"
+    shifts ||..o{ replay_runs : "прогоны смены"
+    replay_runs ||--o{ replay_events : "события прогона"
+    replay_runs ||--o{ replay_diagnostics : "разборы остановок"
+
+    shifts {
+        varchar machine_id PK
+        varchar shift_id PK
+        jsonb source
+    }
+    stop_reviews {
+        varchar machine_id PK, FK
+        varchar shift_id PK, FK
+        varchar record_id PK
+        jsonb suggestion
+        varchar decision
+    }
+    replay_runs {
+        varchar run_id PK
+        varchar machine_id FK
+        varchar shift_id FK
+        timestamptz created_at
+        float web_speed
+        timestamptz playback_at
+        varchar state
+        varchar state_since
+        varchar occurred_at
+        boolean finished
+        integer cycles
+        integer produced
+        float downtime_seconds
+        integer last_seq
+        integer last_priority
+    }
+    replay_events {
+        varchar run_id PK, FK
+        varchar event_id PK
+        integer seq
+        jsonb payload
+    }
+    replay_diagnostics {
+        varchar run_id PK, FK
+        varchar stop_id PK
+        jsonb evidence
+        jsonb suggestion
+        timestamptz ready_at
+        timestamptz claimed_at
+        timestamptz completed_at
+    }
+```
+
+| Таблица | Что хранится |
+| --- | --- |
+| `shifts` | Снимок семи CSV в поле `source`. По нему сервер рассчитывает выпуск, выполнение плана и OEE. |
+| `stop_reviews` | Подсказка ИИ и решение мастера по остановке. Подтверждённая причина определяет, куда в отчёте попадут минуты простоя. |
+| `replay_runs` | Состояние отдельного прогона, время эмулятора и накопленные счётчики циклов, выпуска и простоя. |
+| `replay_events` | События станка в порядке поступления. Внутри прогона у каждого события свой номер `seq`. |
+| `replay_diagnostics` | Сообщение станка, заметка мастера и результат их разбора для конкретной остановки в прогоне. |
+
+Подробности по полям и ограничениям приведены в [справочнике БД](docs/database-schema.md). [Модели SQLAlchemy](backend/oee/data/models.py) · [Миграции Alembic](backend/alembic/versions/)
 
 ## Быстрый запуск
 
