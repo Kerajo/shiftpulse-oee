@@ -4,10 +4,12 @@ async function checkShiftReport(browser, origin) {
   const page = await browser.newPage({ locale: 'ru-RU', reducedMotion: 'reduce' })
   const unexpected = []
   const errors = []
+  // Отчёт читает архив, а общая боковая панель загружает уведомления мастера.
+  const allowedReads = new Set(['/api/reports/shifts', '/api/notifications'])
   page.on('pageerror', error => errors.push(error.message))
   function observeReportRequest(request) {
     const { pathname } = new URL(request.url())
-    if (pathname.startsWith('/api/') && (pathname !== '/api/reports/shifts' || request.method() !== 'GET')) {
+    if (pathname.startsWith('/api/') && (request.method() !== 'GET' || !allowedReads.has(pathname))) {
       unexpected.push(request.method() + ' ' + pathname)
     }
   }

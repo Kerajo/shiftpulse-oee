@@ -212,14 +212,29 @@ async function checkAmbiguousAndFailedSuggestions(page, origin) {
   const url = origin + shiftPath + '/stops/' + record
   const detail = await (await page.request.get(url)).json()
   const note = 'Ждал сырьё. Гранулу подвезли к концу остановки.'
+  const summary = await (await page.request.get(origin + shiftPath)).json()
+  const stop = summary.stops.find(item => item.record_id === record)
+  // Очередь анализа берёт остановки из сводки. Предыдущий сценарий уже подтвердил эту остановку.
+  if (stop.decision) {
+    const minutes = stop.duration_seconds / 60
+    summary.minutes_by_category[stop.decision] -= minutes
+    summary.minutes_by_category.unclassified += minutes
+  }
+  Object.assign(stop, { category: null, decision: null, suggested_category: null, needs_clarification: false })
+  await page.route(origin + shiftPath, route => route.fulfill({ json: summary }))
+  let suggestion = null
   await page.route(url, route => route.fulfill({ json: {
-    ...detail, decision: null, suggestion: null, notes: [{ ...detail.notes[0], comment: note }],
-  } }), { times: 1 })
+    ...detail, decision: null, suggestion, notes: [{ ...detail.notes[0], comment: note }],
+  } }))
   const clarification = {
     status: 'ok', category: null, needs_clarification: true, provider: 'openai', model: 'qa-fixture-model',
     explanation: 'Станок зарегистрировал падение давления, а мастер указал ожидание сырья.',
   }
-  await page.route(url + '/suggestion?reuse=true', route => route.fulfill({ json: clarification }), { times: 1 })
+  await page.route(url + '/suggestion?reuse=true', route => {
+    suggestion = clarification
+    stop.needs_clarification = true
+    return route.fulfill({ json: suggestion })
+  }, { times: 1 })
   await page.goto(origin + '/?stop=' + record)
   const card = page.getByRole('region', { name: /^Остановка 09:40/ })
   await card.getByText(note, { exact: true }).waitFor()
@@ -229,10 +244,12 @@ async function checkAmbiguousAndFailedSuggestions(page, origin) {
   assert.equal(await card.getByRole('button', { name: 'Подтвердить причину' }).count(), 0)
   assert.ok(!(await card.innerText()).includes(clarification.model))
 
-  await page.route(url + '/suggestion', route => route.fulfill({ json: {
-    status: 'error', category: null, needs_clarification: false,
-    explanation: 'Проверьте настройку API-ключа OpenAI на сервере.',
-  } }), { times: 1 })
+  await page.route(url + '/suggestion', route => {
+    suggestion = { status: 'error', category: null, needs_clarification: false,
+      explanation: 'Проверьте настройку API-ключа OpenAI на сервере.' }
+    stop.needs_clarification = false
+    return route.fulfill({ json: suggestion })
+  }, { times: 1 })
   await card.getByText('Подробности разбора', { exact: true }).click()
   await card.getByRole('button', { name: 'Повторить разбор', exact: true }).click()
   await card.getByText('Подсказка недоступна', { exact: true }).waitFor()
