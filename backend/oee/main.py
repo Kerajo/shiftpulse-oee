@@ -21,6 +21,8 @@ from oee.replay.worker import ReplayWorker
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
+    # Обзор и отчёты читают смены сразу после импорта CSV. Демонстрация воспроизводит эти же данные
+    # по событиям и хранит ход каждого запуска отдельно.
     with Session(get_engine()) as session:
         import_s01(session, get_settings().data_dir)
         if advanced := os.getenv("ADVANCED_DATA_DIR"):

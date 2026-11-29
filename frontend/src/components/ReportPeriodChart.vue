@@ -9,10 +9,14 @@ import { orderShifts, highestRejectShifts } from '../reportPresentation'
 const props = defineProps<{ totals: ReportMetrics; shifts: ReportShift[]; downtime: string }>()
 const rows = computed(() => orderShifts(props.shifts, 'start', 'asc'))
 const longest = computed(() => rows.value.reduce((value, row) => Math.max(value, row.downtime_seconds), 0))
+// Средняя линия — сумма секунд STOP из shifts.source.intervals, делённая на число смен, включая смены без остановок.
+// У средней длительности внизу другой знаменатель — число остановок.
 const averageSeconds = computed(() => rows.value.length ? props.totals.downtime_seconds / rows.value.length : 0)
 const peakRows = computed(() => rows.value.filter(row => row.downtime_seconds === longest.value))
+// Доля брака за период — сумма брака ОТК из shifts.source.quality, делённая на суммарный выпуск в штуках.
+// В рейтинге та же доля рассчитана отдельно для каждой смены.
 const highestRejects = computed(() => highestRejectShifts(rows.value))
-// Two evenly spaced ticks with readable minute values for the selected period.
+// Шаг шкалы подбираем в минутах так, чтобы на двух делениях поместился максимальный простой.
 const interval = computed(() => {
   const step = Math.max(1, longest.value / 120)
   const scale = 10 ** Math.floor(Math.log10(step))

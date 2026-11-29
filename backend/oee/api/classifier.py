@@ -43,6 +43,8 @@ def request_suggestion(
     if reuse and stop["suggestion"]:
         return Suggestion.model_validate(stop["suggestion"])
     cached = replay_suggestion(session, machine_id, shift_id, stop) if reuse else None
+    # Освобождаем транзакцию на время запроса к модели.
+    # Перед сохранением сверяем исходные записи под блокировкой на случай повторного импорта.
     session.rollback()
 
     suggestion = cached or classify_stop(stop)

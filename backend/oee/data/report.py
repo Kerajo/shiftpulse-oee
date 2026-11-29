@@ -25,7 +25,8 @@ def get_shift_report(session: Session, date_from: date | None, date_to: date | N
 
     production = []
     decisions = defaultdict(dict)
-    # Only load the three JSON sections needed for OEE, never cycles, notes, or model responses.
+    # Для показателей достаточно разделов shift, intervals и quality из shifts.source.
+    # Из stop_reviews берём только подтверждённые причины для разбивки простоя.
     sections = select(*(ShiftRecord.source[name].label(name) for name in ShiftProduction.model_fields))
     reviews = select(StopReview.machine_id, StopReview.shift_id, StopReview.record_id, StopReview.decision).where(
         StopReview.decision.is_not(None)

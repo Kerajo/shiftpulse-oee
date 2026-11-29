@@ -42,7 +42,8 @@ def notifications(session: Annotated[Session, Depends(get_session)]) -> list[Not
     for machine, shift, stop, proposal in session.execute(replay_results):
         results[machine, shift, stop] = proposal
 
-    # The overview holds the current review, including the master's final decision.
+    # Свежая подсказка из stop_reviews имеет приоритет над результатом прогона.
+    # После решения мастера напоминание по этой остановке больше не нужно.
     for review in session.scalars(select(StopReview)):
         key = (review.machine_id, review.shift_id, review.record_id)
         if review.decision:

@@ -30,6 +30,7 @@ function formatPeriod(from: string | null, to: string | null) {
 const subtitle = computed(() => props.from || props.to
   ? formatPeriod(props.from, props.to) : formatPeriod(props.firstDay, props.lastDay))
 const ranges = computed(() => {
+  // Период заканчивается датой последней смены в каталоге. Эту дату включаем в отсчёт 1, 7 или 30 дней.
   const end = props.lastDay
   if (!end) return []
   return presets.map(preset => {

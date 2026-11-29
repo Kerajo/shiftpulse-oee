@@ -18,6 +18,8 @@ const titles = {
   finished: 'Демонстрация завершена',
 }
 const icons = { confirm: ListChecks, clarify: CircleAlert, unavailable: CloudOff, finished: CircleCheck }
+// Сервер возвращает актуальные уведомления, а отметки о прочтении хранит браузер.
+// Если у остановки изменится предложенная причина, уведомление снова станет непрочитанным.
 const key = (n: Notice) => JSON.stringify([n.machine_id, n.shift_id, n.stop_id, n.kind, n.category, n.run_id])
 const unread = computed(() => items.value.filter(n => !read.value.has(key(n))).length)
 function href(n: Notice) {

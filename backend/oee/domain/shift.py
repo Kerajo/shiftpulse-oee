@@ -118,6 +118,8 @@ def stop_detail(
     suggestion: dict | None = None,
     decision: Category | None = None,
 ) -> dict:
+    # Сообщение на правой границе относится уже к следующему интервалу.
+    # Заметка мастера может охватывать часть остановки.
     messages = (
         message.model_dump(mode="json", include={"record_id", "time", "message"})
         for message in data.messages
@@ -143,8 +145,11 @@ def summarize(data: ShiftProduction, reviews: dict[str, tuple[dict | None, Categ
     downtime_seconds = sum(interval.seconds for interval in data.intervals if interval.state == "STOP")
     good = data.quality.produced - data.quality.rejected
     missing_seconds = sum(row.seconds for row in data.intervals if row.state == "NO_SIGNAL")
+    # План из shifts.source уже исключает перерывы.
+    # При потере связи состояние станка неизвестно, поэтому это время исключаем из знаменателя доступности.
     observed_planned = data.shift.planned_seconds - missing_seconds
     availability = run_seconds / observed_planned if observed_planned else 0.0
+    # Норматив задан на цикл; за цикл форма выпускает по одному изделию на каждое активное гнездо.
     ideal_seconds = data.quality.produced * data.shift.ideal_cycle_s / data.shift.active_cavities
     performance = ideal_seconds / run_seconds if run_seconds else 0.0
     quality = good / data.quality.produced if data.quality.produced else 0.0
@@ -157,6 +162,7 @@ def summarize(data: ShiftProduction, reviews: dict[str, tuple[dict | None, Categ
         suggestion, decision = reviews.get(interval.record_id, (None, None))
         proposal = suggestion if suggestion and suggestion.get("status") == "ok" else {}
         clarification_requested = bool(proposal.get("needs_clarification"))
+        # Минуты переходят из «На разборе» в категорию только по решению мастера (stop_reviews.decision).
         minutes[decision or "unclassified"] += interval.seconds / 60
         stops.append(
             {

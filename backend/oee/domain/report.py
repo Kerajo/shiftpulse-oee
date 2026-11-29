@@ -20,7 +20,8 @@ class ReportCatalog(BaseModel):
 
 
 class ReportMetrics(BaseModel):
-    # All stored fields are additive. Ratios are computed once, after summation.
+    # Для станка и периода сначала складываем штуки и секунды всех выбранных смен.
+    # Усреднение сменных процентов дало бы короткой и длинной смене одинаковый вес.
     shift_count: int
     stop_count: int
     produced: int
@@ -38,6 +39,8 @@ class ReportMetrics(BaseModel):
     @computed_field
     @property
     def oee(self) -> float | None:
+        # В произведении трёх коэффициентов время работы и норматив всего выпуска сокращаются.
+        # Остаётся нормативное время годных изделий, делённое на плановое время с известным состоянием станка.
         return self.ideal_good_seconds / self.observed_planned_seconds if self.observed_planned_seconds else None
 
     @computed_field
@@ -120,6 +123,8 @@ def build_report(
         key = (header.machine_id, header.shift_id)
         reviews = {record_id: (None, category) for record_id, category in decisions.get(key, {}).items()}
         summary = summarize(data, reviews)
+        # Изделия разных станков могут требовать разного времени.
+        # Переводим выпуск каждой смены в секунды по её нормативу до суммирования.
         unit_seconds = header.ideal_cycle_s / header.active_cavities
         row = ReportShift(
             machine_id=header.machine_id, shift_id=header.shift_id, product=header.product,

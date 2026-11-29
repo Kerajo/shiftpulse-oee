@@ -1,6 +1,7 @@
 import type { Interval, RunEvent, RunSnapshot, ShiftSummary } from './api'
 
-// The emulator's clock can advance during a stop even when no cycle arrives.
+// Смены состояния берём из replay_events.
+// Последний интервал тянется до времени прогона из replay_runs, даже если во время простоя новые циклы не приходят.
 export function getRunProgress(run: RunSnapshot | null, events: RunEvent[], shift: ShiftSummary | null) {
   const asOf = run?.as_of ?? run?.occurred_at
   if (!run || !shift || !asOf) return null
@@ -26,6 +27,8 @@ export function getRunProgress(run: RunSnapshot | null, events: RunEvent[], shif
     })
   }
 
+  // Доступность за прошедшую часть смены — доля работы во времени RUN + STOP.
+  // Производительность — нормативное время выпуска из replay_runs.produced и shifts.source.shift, делённое на секунды RUN.
   const plannedSoFar = durations.RUN + durations.STOP
   const idealSeconds = run.produced * shift.ideal_cycle_s / shift.active_cavities
   return {

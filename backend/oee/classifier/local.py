@@ -74,6 +74,8 @@ class NaiveBayes:
         self.priors = {category: math.log(len(phrases) / sample_count) for category, phrases in samples.items()}
 
     def predict(self, text: str) -> Category | None:
+        # Для подсказки нужны хотя бы два знакомых признака и уверенность от 55 %.
+        # Слабый сигнал оставляем без версии: «Иное» тоже требует признаков конкретной причины.
         observed = sorted(features(text) & self.vocabulary)
         if len(observed) < 2:
             return None

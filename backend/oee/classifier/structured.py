@@ -55,6 +55,8 @@ def grounded_suggestion(content: str, evidence: list[Evidence]) -> Suggestion:
         raise ValueError("Model did not cite both sources")
     category = None
     observation = result.master_observation
+    # Сигнал «остановлено с панели» сообщает лишь способ остановки: в этом случае причину может подсказать мастер.
+    # Если источники называют разные причины, передаём остановку на уточнение.
     if observation != "unclear" and result.machine_signal in ("stop_only", observation):
         category = observation
     explanation = result.explanation.strip()

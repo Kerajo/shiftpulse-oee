@@ -15,6 +15,8 @@ const props = defineProps<{
 }>()
 const period = computed(() => !('ideal_cycle_s' in props.shift))
 const periodPanelId = 'period-formulas-' + useId()
+// Для одной смены сервер считает OEE по данным shifts.source: доступность × производительность × качество.
+// Во время прогона ждём сводку ОТК, чтобы узнать долю годных изделий.
 const oee = computed(() => props.live ? null : props.shift.oee)
 const durations = computed(() => 'planned_seconds' in props.shift ? [
   { label: 'Плановое время', seconds: props.shift.planned_seconds },
@@ -26,6 +28,7 @@ const factors = computed(() => [
   { label: 'Производительность', value: props.live ? props.live.performance : props.shift.performance },
   { label: 'Качество', value: props.live ? null : props.shift.quality },
 ])
+// Выполнение плана смены = (выпуск − брак) из shifts.source.quality ÷ цель из shifts.source.shift.target_good.
 const planRatio = computed(() => !props.live && props.shift.target_good > 0 ? props.shift.good / props.shift.target_good : null)
 const idealOutputSeconds = computed(() => 'ideal_cycle_s' in props.shift ? props.shift.produced * props.shift.ideal_cycle_s / props.shift.active_cavities : 0)
 function percentageOfTrack(value: number) {

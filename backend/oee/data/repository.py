@@ -25,6 +25,8 @@ def store_shift(session: Session, data: ShiftData) -> dict:
     record = session.get(ShiftRecord, (machine_id, shift_id), with_for_update=True, populate_existing=True)
     assert record is not None
     if record.source != source:
+        # При повторном импорте устаревают подсказки по остановкам с изменившимися записями.
+        # Решения мастера сохраняются отдельно.
         _clear_changed_suggestions(session, ShiftData.model_validate(record.source), data)
         record.source = source
     return summarize(data, _read_reviews(session, machine_id, shift_id))

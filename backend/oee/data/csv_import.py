@@ -105,7 +105,7 @@ def load_shift(data_dir: Path, shift: ShiftHeader) -> ShiftData:
     for cycle in cycles:
         if not shift.start < cycle.end <= shift.end:
             raise DataImportError(f"cycles.csv, cycle_no={cycle.cycle_no}: end за границей смены")
-        # At a transition the cycle completes before the state change is applied.
+        # Цикл, закончившийся в момент перехода из RUN в STOP, относится к интервалу работы.
         interval = intervals[bisect_left(interval_ends, cycle.end)]
         if interval.state != "RUN":
             raise DataImportError(f"cycles.csv, cycle_no={cycle.cycle_no}: end приходится на {interval.state}")

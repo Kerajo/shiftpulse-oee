@@ -133,6 +133,7 @@ const journalRows = computed<StopJournalRow[]>(() => (shift.value?.stops ?? []).
   if (stop.suggested_category) return { ...row, category: stop.suggested_category, state: 'proposed', status: 'Вероятная причина' }
   return { ...row, state: 'pending', status: 'В очереди на анализ' }
 }))
+// В «На разборе» входят интервалы STOP без решения мастера в stop_reviews.decision. Версия ИИ счётчик не меняет.
 const pendingStops = computed(() => shift.value?.stops.filter(stop => !stop.decision) ?? [])
 const stopPlural = new Intl.PluralRules('ru')
 const pendingLabel = computed(() => {
@@ -341,6 +342,8 @@ function suggest() {
   if (detail.value && !stopLoading.value && !saving.value) void analyzeStop(detail.value.record_id, false)
 }
 
+// Очередь разбирает весь журнал независимо от выбранной строки.
+// attempted не даёт повторно отправлять один и тот же запрос после ошибки провайдера.
 watch([view, shift, loading, saving, () => suggestingIds.value.size], () => {
   if (view.value !== 'shift' || loading.value || saving.value || suggestingIds.value.size) return
   const next = shift.value?.stops.find(stop =>
@@ -410,7 +413,7 @@ async function pollRun(generation: number) {
     const choice = liveChoice.value
     let target = latest
     if (latest && !sameShift(latest, choice)) {
-      // A new run changes the global id. Between starts the selected shift keeps its history.
+      // Если последней запускали другую смену, показываем историю выбранной смены по её собственному run_id.
       target = historyCheckedFor === latest.run_id && sameShift(liveShift.value, choice)
         ? run.value : await api.latestRun(choice)
       if (generation !== pollGeneration) return
@@ -426,6 +429,8 @@ async function pollRun(generation: number) {
     else if (response) {
       selectRun(response.snapshot)
       replayCursor = response.next_after
+      // Сервер возвращает события станка с номером больше переданного в запросе, поэтому дополняем ленту.
+      // Разборы приходят целиком на текущий момент прогона, поэтому заменяем их список при каждом ответе.
       if (response.events.length) events.value = [...events.value, ...response.events]
       diagnostics.value = response.diagnostics ?? []
       diagnosticsPending = response.diagnostics_pending ?? false

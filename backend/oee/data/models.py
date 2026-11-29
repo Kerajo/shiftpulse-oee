@@ -18,6 +18,8 @@ class ShiftRecord(Base):
 
     machine_id: Mapped[str] = mapped_column(String(100), primary_key=True)
     shift_id: Mapped[str] = mapped_column(String(100), primary_key=True)
+    # Семь исходных CSV одной смены хранятся в одном JSON-документе.
+    # Из этого снимка можно заново рассчитать показатели и воспроизвести события.
     source: Mapped[dict] = mapped_column(document_type)
 
 

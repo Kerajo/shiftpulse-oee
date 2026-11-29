@@ -35,6 +35,8 @@ function stopEvidence(detail: StopDetail): PdfSection {
 }
 
 export async function buildShiftReport(shift: ShiftSummary): Promise<PdfReport> {
+  // Сводка смены содержит итоги, но в PDF нужны и первичные записи каждой остановки.
+  // API связывает их с решением из stop_reviews по станку, смене и коду остановки.
   const details = await Promise.all(shift.stops.map(stop => api.stop(shift, stop.record_id)))
   const sections: PdfSection[] = []
   const plan = shift.target_good > 0

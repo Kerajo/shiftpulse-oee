@@ -45,6 +45,8 @@ const attempt = ref(0)
 const invalidRange = computed(() => Boolean(from.value && to.value && from.value > to.value))
 const filtersActive = computed(() => Boolean(from.value || to.value || machine.value))
 const totals = computed(() => report.value?.totals)
+// /api/reports/shifts суммирует время и выпуск из shifts.source по выбранным сменам.
+// Качество здесь — доля нормативного времени, которая приходится на годные изделия.
 const periodMetrics = computed<PeriodSummary | null>(() => {
   const t = totals.value
   if (!t) return null
@@ -58,6 +60,7 @@ const periodMetrics = computed<PeriodSummary | null>(() => {
 })
 const partial = computed(() => report.value?.shifts.filter(shift => shift.missing_seconds > 0) ?? [])
 const machineReasons = computed(() => report.value ? reasonsByMachine(report.value) : [])
+// У всех станков одна шкала: одинаковая длина полосы означает одинаковое число минут простоя.
 const reasonScale = computed(() => Math.max(1, ...machineReasons.value.map(group => group.machine.downtime_seconds)))
 const compareOpen = ref(false)
 const selectedReason = ref<string | null>(null)

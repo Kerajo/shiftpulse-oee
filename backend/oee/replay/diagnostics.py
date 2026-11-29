@@ -28,12 +28,13 @@ def initialize_diagnostics(session: Session, run: ReplayRun, shift: ShiftData) -
         if interval.state != "STOP":
             continue
         evidence = stop_detail(shift, interval)
-        # An overlapping entry that is completed after the entire shift cannot be observed in this replay.
+        # По сценарию заметка мастера появляется в конце её интервала.
+        # Запись, закрытую уже после смены, участники этого прогона ещё не видят.
         evidence["notes"] = [n for n in evidence["notes"] if datetime.fromisoformat(n["end"]) <= shift.shift.end]
         received = [datetime.fromisoformat(row["time"]) for row in evidence["messages"]]
         received.extend(datetime.fromisoformat(row["end"]) for row in evidence["notes"])
         if not evidence["messages"] or not evidence["notes"]:
-            # Wait for the stop to close before deciding that a source is missing.
+            # До конца остановки ещё может поступить недостающая запись.
             received.append(interval.end)
         session.add(ReplayDiagnostic(run_id=run.run_id, stop_id=interval.record_id, evidence=evidence,
                                      ready_at=utc(max(received))))
@@ -50,7 +51,7 @@ def restore_cleared_diagnostics(session: Session, run: ReplayRun) -> None:
         if suggestion and suggestion.get("status") == "ok" and same_evidence(detail, job.evidence):
             job.suggestion = suggestion
         else:
-            # Let the existing worker analyze the archived evidence on demand.
+            # Сбрасываем отметки обработки, чтобы фоновый разбор прочитал исходные записи именно этого прогона.
             job.completed_at = None
             job.claimed_at = None
 
@@ -115,7 +116,8 @@ class DiagnosticWorker:
                 return
             job, playback_at = row
             if job.claimed_at is not None:
-                # The old process may have sent the request. Never charge for an ambiguous retry.
+                # Предыдущий процесс мог успеть отправить запрос провайдеру.
+                # Повторная отправка могла бы привести к двойной оплате.
                 job.suggestion = _unavailable().model_dump(mode="json")
                 job.completed_at = playback_at
                 return
@@ -123,7 +125,7 @@ class DiagnosticWorker:
             key = (job.run_id, job.stop_id)
             evidence = job.evidence
 
-        # The provider runs without an open transaction and without blocking the machine-event worker.
+        # Пока модель отвечает, транзакция закрыта и обработчик событий станка продолжает прогон.
         try:
             suggestion = classify_stop(evidence)
             if suggestion.status == "error":

@@ -8,6 +8,8 @@ const emit = defineEmits<{ select: [id: string] }>()
 const start = computed(() => Date.parse(props.shift.start))
 const span = computed(() => Date.parse(props.shift.end) - start.value)
 const hours = computed(() => Array.from({ length: 9 }, (_, i) => time(start.value + span.value * (i / 8))))
+// В обзоре суммы по состояниям берём из интервалов shifts.source.intervals за всю смену.
+// В демонстрации длительность открытого интервала ограничена текущим временем прогона.
 const totals = computed(() => {
   const seconds = { RUN: 0, STOP: 0, BREAK: 0, NO_SIGNAL: 0 }
   for (const item of props.shift.intervals) seconds[item.state] += item.seconds

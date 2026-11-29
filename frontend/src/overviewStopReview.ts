@@ -5,6 +5,8 @@ import type { StopSummary } from './components/StopDetailPanel.vue'
 function overviewSummary(detail: StopDetail, explanation: string): StopSummary {
   const { decision, suggestion } = detail
   const proposed = suggestion?.category
+  // Если мастер выбрал другую причину, объяснение ИИ относится к прежней версии.
+  // Под подтверждённой причиной его показываем только при совпадении категорий.
   if (decision) return {
     state: 'confirmed',
     heading: 'Подтверждено',

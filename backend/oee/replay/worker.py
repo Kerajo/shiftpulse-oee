@@ -29,6 +29,7 @@ def active_web_run():
 
 
 def start_web_replay(session: Session, speed: float, machine_id: str = MACHINE_ID, shift_id: str = SHIFT_ID) -> dict:
+    # Блокируем строку смены до поиска активного прогона: два одновременных нажатия должны вернуть один run_id.
     if session.get(ShiftRecord, (machine_id, shift_id), with_for_update=True) is None:
         raise ReplayShiftNotFound("Выбранная смена не загружена.")
     run = session.scalar(active_web_run().where(ReplayRun.machine_id == machine_id, ReplayRun.shift_id == shift_id))
@@ -76,7 +77,7 @@ class ReplayWorker:
         first, last = events[0], events[-1]
         seconds = min((last.occurred_at - first.occurred_at).total_seconds(), max(0, elapsed * run.web_speed))
         target = first.occurred_at + timedelta(seconds=seconds)
-        # A catch-up batch ends between timestamps, never between a cycle and STOP at the same instant.
+        # Цикл и остановку с одной меткой времени публикуем вместе, даже если для этого надо увеличить пакет.
         end = min(run.last_seq + 64, len(events))
         while end < len(events) and events[end].occurred_at == events[end - 1].occurred_at:
             end += 1

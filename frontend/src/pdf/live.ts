@@ -49,6 +49,8 @@ function stopSection(stop: StopJournalRow, diagnostics: DiagnosticLine[], interv
 }
 
 export function liveReport({ run, shift, progress, stops, diagnostics, disconnected }: LiveReportData): PdfReport {
+  // Промежуточный протокол фиксирует показатели на момент прогона.
+  // Итоги ОТК из shifts.source можно включить лишь после события завершения смены.
   const asOf = run.as_of ?? run.occurred_at!
   const totals: Record<MachineState, number> = { RUN: 0, STOP: 0, BREAK: 0, NO_SIGNAL: 0 }
   for (const interval of progress.intervals) totals[interval.state] += interval.seconds

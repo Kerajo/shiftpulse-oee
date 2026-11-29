@@ -105,6 +105,8 @@ def accept_event(session: Session, event: ReplayEventBody) -> dict:
         raise ReplayConflict("Событие относится к другой смене.")
 
     payload = event.model_dump(mode="json")
+    # При повторной доставке возвращаем прежний номер события, даже если прогон уже завершён.
+    # Так один цикл не увеличит выпуск дважды.
     duplicate = session.get(ReplayEvent, (event.run_id, event.event_id))
     if duplicate is not None:
         if duplicate.payload != payload:

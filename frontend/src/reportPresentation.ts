@@ -28,6 +28,8 @@ export function highestRejectShifts(chronological: ReportShift[]) {
 }
 
 export function reasonsByMachine(data: ShiftReportData) {
+  // Порядок причин общий для всех станков: в PDF значения одной причины стоят в одной строке.
+  // Сохраняем категорию и при нулевом простое, иначе столбцы станков разойдутся.
   const categories = [...data.reasons].sort((a, b) => b.duration_seconds - a.duration_seconds)
   return data.machines.map(machine => {
     const reasons = categories.map(({ category, stops }) => {
