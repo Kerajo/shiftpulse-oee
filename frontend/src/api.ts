@@ -119,9 +119,16 @@ export interface RunResponse {
   next_after: number
   diagnostics: RunDiagnostic[]
   diagnostics_pending: boolean
+  diagnostics_cleared?: boolean
 }
 
 export type ShiftChoice = Pick<ShiftSummary, 'machine_id' | 'shift_id'>
+export interface Notice extends ShiftChoice {
+  kind: 'confirm' | 'clarify' | 'unavailable' | 'finished'
+  stop_id: string | null
+  category: Category | null
+  run_id: string | null
+}
 export const firstShift: ShiftChoice = { machine_id: 'TPA-01', shift_id: 'S01' }
 
 export function overviewUrl(shift: ShiftChoice, stopId?: string) {
@@ -171,6 +178,7 @@ function stopPath(shift: ShiftChoice, stopId: string) {
 }
 
 export const api = {
+  notifications: () => request<Notice[]>('/api/notifications'),
   shifts: () => request<ShiftChoice[]>('/api/shifts'),
   shift: (shift: ShiftChoice) => request<ShiftSummary>(shiftPath(shift)),
   stop: (shift: ShiftChoice, id: string) => request<StopDetail>(stopPath(shift, id)),
@@ -183,5 +191,12 @@ export const api = {
     const result = await request<RunSnapshot | { snapshot: RunSnapshot | null } | null>('/api/runs/latest' + query)
     return result && 'snapshot' in result ? result.snapshot : result
   },
-  run: (id: string, after: number) => request<RunResponse>(`/api/runs/${encodeURIComponent(id)}?after=${after}`),
+  run: async (id: string, after: number) => {
+    const path = '/api/runs/' + encodeURIComponent(id)
+    const response = await request<RunResponse>(`${path}?after=${after}`)
+    if (response.diagnostics_cleared) {
+      return request<RunResponse>(`${path}/diagnostics/restore?after=${after}`, 'POST')
+    }
+    return response
+  },
 }

@@ -8,7 +8,7 @@ from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
-from oee.api import classifier, event, report, run, shift
+from oee.api import classifier, event, notifications, report, run, shift
 from oee.api.schemas import ApiAlive, ApiReady, error
 from oee.config import get_settings
 from oee.data.csv_import import load_shift, read_rows
@@ -59,7 +59,7 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
-for router in (shift.router, classifier.router, event.router, run.router, report.router):
+for router in (shift.router, classifier.router, event.router, run.router, report.router, notifications.router):
     app.include_router(router)
 
 

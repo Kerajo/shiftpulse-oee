@@ -40,7 +40,7 @@ function submit() {
 
 <template>
   <Teleport to="body">
-    <dialog ref="dialog" :inert="!open" class="reason-dialog" aria-labelledby="reason-dialog-title"
+    <dialog ref="dialog" :inert="!open" class="reason-dialog dialog-motion" aria-labelledby="reason-dialog-title"
       aria-describedby="reason-dialog-period" @cancel.prevent="dismiss" @click.self="dismiss">
       <form v-auto-animate="arrivalsOnly" :aria-busy="saving" @submit.prevent="submit">
         <header>
@@ -104,29 +104,8 @@ function submit() {
   .reason-dialog label :deep(.reason-label) { flex-direction: row; align-items: center; }
 }
 @media (prefers-reduced-motion: no-preference) {
-  .reason-dialog, .reason-dialog::backdrop {
-    opacity: 0;
-    transition-property: opacity, display, overlay;
-    transition-duration: var(--motion-fast);
-    transition-timing-function: var(--motion-ease);
-    transition-behavior: allow-discrete;
-  }
-  .reason-dialog {
-    transform: translateY(8px) scale(.975);
-    transition-property: opacity, transform, display, overlay;
-  }
-  .reason-dialog[open] { transform: none; }
-  .reason-dialog[open], .reason-dialog[open]::backdrop {
-    opacity: 1;
-    transition-duration: var(--motion-panel);
-  }
-  .reason-dialog:not([open]), .reason-dialog:not([open])::backdrop { pointer-events: none; }
   .reason-dialog label {
     transition: border-color var(--motion-fast) var(--motion-ease), background-color var(--motion-fast) var(--motion-ease);
-  }
-  @starting-style {
-    .reason-dialog[open], .reason-dialog[open]::backdrop { opacity: 0; }
-    .reason-dialog[open] { transform: translateY(8px) scale(.975); }
   }
 }
 </style>

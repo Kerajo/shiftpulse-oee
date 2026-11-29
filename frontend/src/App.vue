@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { api, ApiError, categoryLabels, firstShift, overviewUrl, type Category, type Reason, type RunDiagnostic, type RunEvent, type RunSnapshot, type ShiftChoice, type ShiftSummary, type StopDetail, type Suggestion } from './api'
-import { date, minutes, range } from './format'
+import { date, minutes, number, range } from './format'
 import DowntimeReasonRow from './components/DowntimeReasonRow.vue'
 import { getOverviewStopReview } from './overviewStopReview'
 import DisclosurePanel from './components/DisclosurePanel.vue'
@@ -15,6 +15,8 @@ import type { StopJournalRow } from './components/StopJournal.vue'
 import StopReviewSection from './components/StopReviewSection.vue'
 import UiIcon from './components/UiIcon.vue'
 import PdfDownload from './components/PdfDownload.vue'
+import NotificationCenter from './components/NotificationCenter.vue'
+import type { Notice } from './api'
 import { buildShiftReport } from './pdf/shift'
 
 type View = 'shift' | 'live' | 'report'
@@ -89,6 +91,23 @@ const events = ref<RunEvent[]>([])
 const diagnostics = ref<RunDiagnostic[]>([])
 const runModelResults = computed(() => diagnostics.value.filter(entry =>
   entry.type === 'analysis_result' && entry.suggestion?.model))
+const noticeRevision = ref(0)
+watch([shift, () => showingRun.value?.finished, () => diagnostics.value.filter(e => e.type === 'analysis_result').length],
+  () => { noticeRevision.value++ })
+
+function followNotice(notice: Notice, event: MouseEvent) {
+  if (notice.stop_id && view.value === 'shift' && sameShift(overviewShift, notice)) {
+    event.preventDefault()
+    void openStop(notice.stop_id)
+    return
+  }
+  const target = new URL((event.currentTarget as HTMLAnchorElement).href)
+  if (target.searchParams.get('machine') !== initialQuery.get('machine')
+      || target.searchParams.get('shift') !== initialQuery.get('shift')) {
+    event.preventDefault()
+    emit('openShift', target.pathname + target.search + target.hash)
+  }
+}
 const runError = ref(false)
 const runLoading = ref(true)
 const demoLoading = computed(() => runLoading.value || (loading.value && !shift.value))
@@ -103,7 +122,7 @@ const reasons = computed(() => {
     return { key, value }
   }).sort((a, b) => b.value - a.value)
 })
-const activeReasons = computed(() => reasons.value.filter(reason => reason.value > 0))
+const confirmedReasons = computed(() => reasons.value.filter(reason => reason.key !== 'unclassified' && reason.value > 0))
 const zeroReasons = computed(() => reasons.value.filter(reason => reason.key !== 'unclassified' && reason.value === 0))
 const journalRows = computed<StopJournalRow[]>(() => (shift.value?.stops ?? []).map(stop => {
   const row = { id: stop.record_id, start: stop.start, end: stop.end, durationSeconds: stop.duration_seconds }
@@ -480,6 +499,7 @@ onBeforeUnmount(() => {
         <a :href="viewUrl('report')" aria-label="Отчёт по сменам" :aria-current="view === 'report' ? 'page' : undefined" @click="navigate($event, 'report')">
           <UiIcon name="report" /><span>Отчёт<span class="nav-extra"> по сменам</span></span>
         </a>
+        <NotificationCenter :revision="noticeRevision" @follow="followNotice" />
       </nav>
       <div v-if="view !== 'report'" class="sidebar-machine">
         <span class="machine-icon"><UiIcon name="mark" /></span>
@@ -578,12 +598,20 @@ onBeforeUnmount(() => {
               <template #supplement>
                 <section class="surface reasons" aria-labelledby="reasons-heading">
                   <header class="section-heading"><h2 id="reasons-heading">Простой по причинам</h2></header>
-                  <div v-if="activeReasons.length" v-auto-animate>
-                    <DowntimeReasonRow v-for="reason in activeReasons" :key="reason.key" class="chart-row" :category="reason.key"
+                  <div v-if="confirmedReasons.length" v-auto-animate>
+                    <DowntimeReasonRow v-for="reason in confirmedReasons" :key="reason.key" class="chart-row" :category="reason.key"
                       :seconds="reason.value * 60" :scale-seconds="shift.downtime_seconds" />
                   </div>
-                  <p v-else class="muted reasons-empty">За смену простоя не было.</p>
-                  <div v-if="activeReasons.length && zeroReasons.length" class="zero-reasons">
+                  <div v-if="shift.minutes_by_category.unclassified > 0" class="reasons-pending">
+                    <div class="reasons-pending-heading">
+                      <UiIcon name="clock" />
+                      <strong>На разборе</strong>
+                      <span class="reasons-pending-duration">{{ number(shift.minutes_by_category.unclassified) }} <small>мин</small></span>
+                    </div>
+                    <p>Подтвердите причины в <a href="#stop-log-heading">журнале остановок</a>, чтобы увидеть, сколько минут простоя пришлось на каждую.</p>
+                  </div>
+                  <p v-else-if="!confirmedReasons.length" class="muted reasons-empty">За смену простоя не было.</p>
+                  <div v-if="(confirmedReasons.length || shift.minutes_by_category.unclassified > 0) && zeroReasons.length" class="zero-reasons">
                     <DisclosurePanel label="Категории без простоя">
                       <DowntimeReasonRow v-for="reason in zeroReasons" :key="reason.key" class="chart-row" :category="reason.key"
                         :seconds="0" :scale-seconds="shift.downtime_seconds" />

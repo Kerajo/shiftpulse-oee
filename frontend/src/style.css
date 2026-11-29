@@ -48,6 +48,29 @@ main:focus { outline: none; }
 ::selection { color: #3c1815; background: #ffd6ce; }
 .icon { width: 1.1rem; height: 1.1rem; flex: none; display: inline-block; vertical-align: -.2em; }
 .muted { color: var(--muted); }
+@media (prefers-reduced-motion: no-preference) {
+  .dialog-motion, .dialog-motion::backdrop {
+    opacity: 0;
+    transition-property: opacity, display, overlay;
+    transition-duration: var(--motion-fast);
+    transition-timing-function: var(--motion-ease);
+    transition-behavior: allow-discrete;
+  }
+  .dialog-motion {
+    transform: translateY(8px) scale(.975);
+    transition-property: opacity, transform, display, overlay;
+  }
+  .dialog-motion[open] { transform: none; }
+  .dialog-motion[open], .dialog-motion[open]::backdrop {
+    opacity: 1;
+    transition-duration: var(--motion-panel);
+  }
+  .dialog-motion:not([open]), .dialog-motion:not([open])::backdrop { pointer-events: none; }
+  @starting-style {
+    .dialog-motion[open], .dialog-motion[open]::backdrop { opacity: 0; }
+    .dialog-motion[open] { transform: translateY(8px) scale(.975); }
+  }
+}
 .text-error { color: var(--danger); }
 .text-success { color: var(--positive); }
 .sr-only, .skip-link:not(:focus) { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
@@ -64,6 +87,10 @@ main:focus { outline: none; }
 .brand-product strong { font-size: 1.18rem; line-height: 1; letter-spacing: -.04em; font-weight: 660; }
 .brand-product > span { color: var(--muted); font-size: var(--text-micro); letter-spacing: .1em; line-height: 1.2; font-weight: 620; }
 .main-nav { display: grid; gap: 2px; }
+@media (width > 1050px) {
+  .main-nav { display: flex; flex: 1 0 auto; flex-direction: column; }
+  .main-nav .notice-trigger { margin-block-start: auto; }
+}
 .nav-caption { margin: 0 8px 3px; padding-inline: 8px; color: var(--muted); font-size: var(--text-label); font-weight: 500; }
 .nav-divider { margin-top: 14px; padding-top: 18px; border-top: 1px solid var(--line); }
 .main-nav a {

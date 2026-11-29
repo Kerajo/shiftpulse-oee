@@ -78,6 +78,10 @@ def _find_stop(data: ShiftData, record_id: str) -> Interval | None:
     )
 
 
+def same_evidence(left: dict, right: dict) -> bool:
+    return all(left[key] == right[key] for key in ("start", "end", "messages", "notes"))
+
+
 def get_stop_detail(
     session: Session, machine_id: str, shift_id: str, record_id: str, *, lock: bool = False
 ) -> dict | None:

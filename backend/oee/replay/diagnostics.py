@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session
 
 from oee.classifier import classify_stop
 from oee.data.models import ReplayDiagnostic, ReplayRun
+from oee.data.repository import get_stop_detail, same_evidence
 from oee.domain.shift import ShiftData, Suggestion, stop_detail
 
 logger = logging.getLogger(__name__)
@@ -38,12 +39,29 @@ def initialize_diagnostics(session: Session, run: ReplayRun, shift: ShiftData) -
                                      ready_at=utc(max(received))))
 
 
-def diagnostic_feed(session: Session, run: ReplayRun) -> tuple[list[dict], bool]:
+def restore_cleared_diagnostics(session: Session, run: ReplayRun) -> None:
+    jobs = select(ReplayDiagnostic).where(
+        ReplayDiagnostic.run_id == run.run_id, ReplayDiagnostic.completed_at.is_not(None),
+        ReplayDiagnostic.suggestion.is_(None),
+    ).order_by(ReplayDiagnostic.stop_id).with_for_update()
+    for job in session.scalars(jobs):
+        detail = get_stop_detail(session, run.machine_id, run.shift_id, job.stop_id)
+        suggestion = detail and detail["suggestion"]
+        if suggestion and suggestion.get("status") == "ok" and same_evidence(detail, job.evidence):
+            job.suggestion = suggestion
+        else:
+            # Let the existing worker analyze the archived evidence on demand.
+            job.completed_at = None
+            job.claimed_at = None
+
+
+def diagnostic_feed(session: Session, run: ReplayRun) -> tuple[list[dict], bool, bool]:
     if run.playback_at is None:
-        return [], False
+        return [], False, False
     through = utc(run.playback_at)
     entries = []
     pending = False
+    cleared = False
     jobs = session.scalars(select(ReplayDiagnostic).where(ReplayDiagnostic.run_id == run.run_id))
     zone = datetime.fromisoformat(run.occurred_at).tzinfo
     for job in jobs:
@@ -56,8 +74,8 @@ def diagnostic_feed(session: Session, run: ReplayRun) -> tuple[list[dict], bool]
                 if datetime.fromisoformat(row[time_key]) <= through:
                     entries.append({"id": f"{job.stop_id}:{kind}:{row['record_id']}", "stop_id": job.stop_id,
                                     "type": kind, "occurred_at": row[time_key], "text": row[text_key]})
-        # A cleared result still has its source records and is not a pending job.
         if job.completed_at is not None and job.suggestion is None:
+            cleared = True
             continue
         ready_at = utc(job.ready_at)
         if ready_at <= through:
@@ -69,7 +87,7 @@ def diagnostic_feed(session: Session, run: ReplayRun) -> tuple[list[dict], bool]
                             "text": job.suggestion["explanation"], "suggestion": job.suggestion})
     order = {"machine_message": 0, "master_note": 1, "analysis_started": 2, "analysis_result": 3}
     entries.sort(key=lambda row: (datetime.fromisoformat(row["occurred_at"]), order[row["type"]], row["id"]))
-    return entries, pending
+    return entries, pending, cleared
 
 
 def _unavailable() -> Suggestion:

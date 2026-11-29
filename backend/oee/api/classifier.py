@@ -5,15 +5,11 @@ from sqlalchemy.orm import Session
 from oee.api.schemas import MachineId, ShiftId, StopId, error
 from oee.classifier import classify_stop
 from oee.data.models import ReplayDiagnostic, ReplayRun
-from oee.data.repository import get_stop_detail, save_suggestion
+from oee.data.repository import get_stop_detail, same_evidence, save_suggestion
 from oee.db import get_session
 from oee.domain.shift import Suggestion
 
 router = APIRouter(tags=["Классификация"])
-
-
-def same_evidence(left: dict, right: dict) -> bool:
-    return all(left[key] == right[key] for key in ("start", "end", "messages", "notes"))
 
 
 def replay_suggestion(session: Session, machine_id: str, shift_id: str, stop: dict) -> Suggestion | None:

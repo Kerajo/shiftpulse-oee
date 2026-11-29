@@ -6,7 +6,8 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from oee.api.schemas import RunSnapshot, RunUpdates, ShiftChoice, error
-from oee.data.models import ShiftRecord
+from oee.data.models import ReplayRun, ShiftRecord
+from oee.replay.diagnostics import restore_cleared_diagnostics
 from oee.db import get_session
 from oee.replay.repository import ReplayConflict, ReplayShiftNotFound, latest_run, run_updates
 from oee.replay.worker import configured_speed, start_web_replay
@@ -75,3 +76,16 @@ def read_run(
     if result is None:
         raise HTTPException(status_code=404, detail="Прогон не найден.")
     return result
+
+
+@router.post("/api/runs/{run_id}/diagnostics/restore", response_model=RunUpdates,
+             summary="Восстановить очищенные разборы остановок")
+def restore_diagnostics(run_id: str, session: DatabaseSession, after: Annotated[int, Query(ge=0)] = 0) -> dict:
+    if os.getenv("OEE_MODE") != "demo":
+        raise HTTPException(404, "Демонстрация отключена.")
+    run = session.get(ReplayRun, run_id)
+    if run is None:
+        raise HTTPException(404, "Прогон не найден.")
+    restore_cleared_diagnostics(session, run)
+    session.commit()
+    return run_updates(session, run_id, after)

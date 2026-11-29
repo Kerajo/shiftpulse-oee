@@ -172,11 +172,12 @@ def run_updates(session: Session, run_id: str, after: int) -> dict | None:
         .where(ReplayEvent.run_id == run_id, ReplayEvent.seq > after, ReplayEvent.seq <= run.last_seq)
         .order_by(ReplayEvent.seq)
     )
-    diagnostics, pending = diagnostic_feed(session, run)
+    diagnostics, pending, cleared = diagnostic_feed(session, run)
     return {
         "snapshot": snapshot(run),
         "events": [{"seq": event.seq, **event.payload} for event in events],
         "next_after": run.last_seq,
         "diagnostics": diagnostics,
         "diagnostics_pending": pending,
+        "diagnostics_cleared": cleared,
     }

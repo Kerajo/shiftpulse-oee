@@ -137,6 +137,7 @@ class DiagnosticEntry(BaseModel):
 
 
 class RunUpdates(BaseModel):
+    diagnostics_cleared: bool = Field(default=False, description="В прогоне есть разборы с очищенным результатом.")
     snapshot: RunSnapshot
     events: list[Annotated[RecordedState | RecordedCycle | RecordedFinish, Field(discriminator="type")]]
     next_after: int = Field(description="Курсор для следующего запроса.")

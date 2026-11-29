@@ -6,7 +6,8 @@ from sqlalchemy import URL, create_engine
 from sqlalchemy.orm import Session
 
 from oee.data.csv_import import DataImportError, load_s01, load_shift, read_rows
-from oee.data.models import Base, ReplayRun
+from oee.api.notifications import notifications
+from oee.data.models import Base, ReplayDiagnostic, ReplayRun
 from oee.data.report import get_shift_report
 from oee.data.repository import get_stop_detail, import_s01, save_decision, save_suggestion, store_shift
 from oee.domain.shift import ShiftHeader, Suggestion, stop_detail, summarize
@@ -16,6 +17,33 @@ from oee.replay.schedule import INITIAL_DISPLAY_SECONDS, build_events
 from oee.replay.worker import ReplayWorker, start_web_replay
 
 DAY = "2026-11-01"
+
+
+def test_stop_notifications_follow_current_review_and_latest_run(s01_dir):
+    engine = create_engine("sqlite://")
+    Base.metadata.create_all(engine)
+    with Session(engine) as session, session.begin():
+        import_s01(session, s01_dir)
+        run_id = start_web_replay(session, 60)["run_id"]
+        run = session.get(ReplayRun, run_id)
+        job = session.get(ReplayDiagnostic, (run_id, "D0"))
+        proposal = dict(category="other", status="ok", needs_clarification=False, explanation="Проверка ОТК.")
+        job.completed_at = job.ready_at
+        job.suggestion = proposal
+        assert notifications(session) == []
+        run.playback_at = job.ready_at
+        assert [n.kind for n in notifications(session)] == ["confirm"]
+        for status, expected in [("ok", "clarify"), ("error", "unavailable")]:
+            save_suggestion(session, "TPA-01", "S01", "D0",
+                            dict(proposal, status=status, category=None, needs_clarification=status == "ok"))
+            assert [n.kind for n in notifications(session)] == [expected]
+        save_decision(session, "TPA-01", "S01", "D0", "other")
+        run.finished = True
+        assert [(n.kind, n.run_id) for n in notifications(session)] == [("finished", run_id)]
+        run.created_at -= timedelta(minutes=1)
+        start_web_replay(session, 60)
+        assert notifications(session) == []
+    engine.dispose()
 
 
 def stamp(time: str) -> str:
@@ -400,6 +428,37 @@ def test_live_diagnostics_wait_for_sources_and_keep_machine_counters(s01_dir, mo
             assert get_stop_detail(session, "TPA-01", "S01", "D0")["decision"] == "other"
     finally:
         engine.dispose()
+
+
+@pytest.mark.parametrize("matching", [True, False])
+def test_restore_archived_diagnostic_after_clear(s01_dir, matching):
+    engine = create_engine("sqlite://")
+    Base.metadata.create_all(engine)
+    with Session(engine) as session, session.begin():
+        import_s01(session, s01_dir)
+        run_id = start_web_replay(session, 60)["run_id"]
+        run = session.get(ReplayRun, run_id)
+        job = session.get(ReplayDiagnostic, (run_id, "D0"))
+        run.finished = True
+        run.playback_at = job.completed_at = job.claimed_at = job.ready_at
+        if not matching:
+            job.evidence = {**job.evidence, "notes": []}
+        save_suggestion(session, "TPA-01", "S01", "D0", {
+            "category": "breakdown", "status": "ok", "needs_clarification": False, "explanation": "Течь.",
+        })
+        before = run_updates(session, run_id, 0)
+        assert before["diagnostics_cleared"]
+        diagnostics.restore_cleared_diagnostics(session, run)
+        after = run_updates(session, run_id, 0)
+        assert not after["diagnostics_cleared"] and after["diagnostics_pending"] == (not matching)
+        assert before["snapshot"] == after["snapshot"] and before["events"] == after["events"]
+        if matching:
+            assert after["diagnostics"][-1]["suggestion"]["category"] == "breakdown"
+        else:
+            assert job.claimed_at is None and job.completed_at is None and job.suggestion is None
+        diagnostics.restore_cleared_diagnostics(session, run)
+        assert run_updates(session, run_id, 0) == after
+    engine.dispose()
 
 
 def test_replay_cursor_retry_and_new_run_have_consistent_counters(s01_dir: Path) -> None:
