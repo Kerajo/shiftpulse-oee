@@ -4,6 +4,17 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="theme-color" content="#f5f5f3" />
+    <script>
+      function updateTheme() {
+        let preference
+        try { preference = localStorage.getItem('shiftpulse.theme') } catch {}
+        const dark = preference === 'dark'
+        document.documentElement.dataset.theme = dark ? 'dark' : 'light'
+        document.querySelector('meta[name="theme-color"]').content = dark ? '#101011' : '#f5f5f3'
+      }
+      updateTheme()
+      window.addEventListener('storage', updateTheme)
+    </script>
     <link rel="icon" type="image/svg+xml" href="/Logo_Raduga_KDR.svg" />
     <title>Обзор смены S01 · ShiftPulse OEE</title>
   </head>

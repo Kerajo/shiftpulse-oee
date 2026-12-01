@@ -5,6 +5,7 @@ import type { ReportMetrics } from '../reportApi'
 import type { PeriodSummary } from './ShiftOverview.vue'
 
 const props = defineProps<{ totals: ReportMetrics; metrics: PeriodSummary }>()
+// Отчёт суммирует план смен из shifts.source без перерывов. Для полосы времени возвращаем минуты без связи, исключённые из расчёта доступности.
 const planned = computed(() => props.totals.observed_planned_seconds + props.totals.missing_seconds)
 const segments = computed(() => [
   { key: 'run', label: 'Время работы', seconds: props.totals.run_seconds },
@@ -13,6 +14,29 @@ const segments = computed(() => [
 ].filter(item => item.key !== 'missing' || item.seconds > 0))
 const times = computed(() => [{ key: 'plan', label: 'Плановое время', seconds: planned.value }, ...segments.value])
 const ratio = (value: number | null) => value === null ? '—' : percent(value)
+const factors = computed(() => {
+  const { totals, metrics } = props
+  return [
+    {
+      label: 'Доступность', value: metrics.availability,
+      numerator: totals.run_seconds, denominator: totals.observed_planned_seconds,
+      description: 'Время работы ÷ плановое время с известным состоянием.',
+      empty: 'Нет планового времени с известным состоянием.',
+    },
+    {
+      label: 'Производительность', value: metrics.performance,
+      numerator: totals.ideal_produced_seconds, denominator: totals.run_seconds,
+      description: `Время выпуска по нормативу ÷ время работы. Разница — ${minutes(totals.performance_loss_seconds)} мин.`,
+      empty: 'Время работы не зарегистрировано.',
+    },
+    {
+      label: 'Качество', value: metrics.quality,
+      numerator: totals.ideal_good_seconds, denominator: totals.ideal_produced_seconds,
+      description: `Нормативное время годных изделий ÷ нормативное время всего выпуска. На брак — ${minutes(totals.quality_loss_seconds)} мин.`,
+      empty: 'Выпуск не зарегистрирован.',
+    },
+  ]
+})
 </script>
 
 <template>
@@ -31,25 +55,14 @@ const ratio = (value: number | null) => value === null ? '—' : percent(value)
     </div>
     <h2>Расчёт OEE</h2>
     <div class="factors">
-      <section class="factor">
-        <h3>Доступность</h3><strong>{{ ratio(metrics.availability) }}</strong>
-        <p>Время работы ÷ плановое время с известным состоянием.</p>
-        <div v-if="totals.observed_planned_seconds" class="equation">{{ minutes(totals.run_seconds) }} мин ÷ {{ minutes(totals.observed_planned_seconds) }} мин</div>
-        <div v-else class="equation">Нет планового времени с известным состоянием.</div>
-      </section>
-      <section class="factor">
-        <span class="operator" aria-hidden="true">×</span>
-        <h3>Производительность</h3><strong>{{ ratio(metrics.performance) }}</strong>
-        <p>Время выпуска по нормативу ÷ время работы. Разница — {{ minutes(totals.performance_loss_seconds) }} мин.</p>
-        <div v-if="totals.run_seconds" class="equation">{{ minutes(totals.ideal_produced_seconds) }} мин ÷ {{ minutes(totals.run_seconds) }} мин</div>
-        <div v-else class="equation">Время работы не зарегистрировано.</div>
-      </section>
-      <section class="factor">
-        <span class="operator" aria-hidden="true">×</span>
-        <h3>Качество</h3><strong>{{ ratio(metrics.quality) }}</strong>
-        <p>Нормативное время годных изделий ÷ нормативное время всего выпуска. На брак — {{ minutes(totals.quality_loss_seconds) }} мин.</p>
-        <div v-if="totals.ideal_produced_seconds" class="equation">{{ minutes(totals.ideal_good_seconds) }} мин ÷ {{ minutes(totals.ideal_produced_seconds) }} мин</div>
-        <div v-else class="equation">Выпуск не зарегистрирован.</div>
+      <section v-for="(factor, index) in factors" :key="factor.label" class="factor">
+        <span v-if="index > 0" class="operator" aria-hidden="true">×</span>
+        <h3>{{ factor.label }}</h3><strong>{{ ratio(factor.value) }}</strong>
+        <p>{{ factor.description }}</p>
+        <div class="equation">
+          <template v-if="factor.denominator">{{ minutes(factor.numerator) }} мин ÷ {{ minutes(factor.denominator) }} мин</template>
+          <template v-else>{{ factor.empty }}</template>
+        </div>
       </section>
       <section class="factor result">
         <span class="operator" aria-hidden="true">≈</span>
@@ -66,12 +79,12 @@ const ratio = (value: number | null) => value === null ? '—' : percent(value)
 .period-calculations h2 { font-size: var(--text-section); }
 .period-calculations h3 { color: var(--muted); font-size: var(--text-body); font-weight: 520; }
 .time-band { display: flex; height: 9px; margin: 14px 0 12px; overflow: hidden; border-radius: 5px; background: var(--canvas); }
-.time-band i + i { box-shadow: inset 1px 0 white; }
+.time-band i + i { box-shadow: inset 1px 0 var(--surface); }
 .run { background: var(--run); }
 .stop { background: var(--stop); }
-.missing { background: repeating-linear-gradient(135deg,#eeedea 0 3px,#aaa79f 3px 4px); }
+.missing { background: repeating-linear-gradient(135deg,light-dark(#eeedea, #303638) 0 3px,light-dark(#aaa79f, #666d70) 3px 4px); }
 .times { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,160px),1fr)); gap: 10px; margin-bottom: 21px; }
-.time-card, .factor { min-width: 0; border: 1px solid var(--line); border-radius: 12px; background: white; }
+.time-card, .factor { min-width: 0; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); }
 .time-card { padding: 12px 16px; }
 .time-card h3 { display: flex; align-items: center; gap: 6px; }
 .swatch { width: 10px; height: 10px; border-radius: 3px; }
@@ -84,7 +97,7 @@ const ratio = (value: number | null) => value === null ? '—' : percent(value)
 .factor p { flex: 1; margin: 6px 0 12px; font-size: var(--text-body); line-height: 1.45; }
 .equation { border-top: 1px solid var(--line); padding-top: 9px; font-weight: 550; font-size: .8125rem; }
 .operator { position: absolute; inset-inline-start: -19px; top: 36px; width: 18px; text-align: center; color: var(--muted); }
-.result { border-color: #e0c6c3; }
+.result { border-color: light-dark(#e0c6c3, #493033); }
 .result strong { color: var(--accent); }
 @container period-calculations (max-width: 880px) {
   .factors { grid-template-columns: repeat(2,minmax(0,1fr)); gap: 12px; }

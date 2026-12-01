@@ -63,6 +63,8 @@ class ReplayRun(Base):
     last_priority: Mapped[int] = mapped_column(Integer)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     web_speed: Mapped[float | None] = mapped_column(Float)
+    speed_multiplier: Mapped[int] = mapped_column(Integer, server_default=text("1"))
+    clock_origin: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     playback_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 

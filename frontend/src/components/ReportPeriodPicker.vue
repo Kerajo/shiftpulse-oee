@@ -96,12 +96,12 @@ function applyRange() {
 .period-filter { width: 190px; min-width: 0; max-width: 100%; }
 .period-filter :deep(.shift-picker), .period-filter :deep(.picker-panel) { width: 100%; min-width: 0; }
 .period-subtitle { min-height: 1.5em; margin-top: 4px; padding-inline: 3px; color: var(--muted); font-size: var(--text-label); }
-.period-dialog { margin: auto; padding: 0; width: min(26rem, calc(100% - 24px)); border: 1px solid var(--line); border-radius: 16px; background: white; color: var(--ink); box-shadow: 0 16px 60px rgb(27 26 22 / 15%); }
+.period-dialog { margin: auto; padding: 0; width: min(26rem, calc(100% - 24px)); border: 1px solid var(--line); border-radius: 16px; background: var(--surface); color: var(--ink); box-shadow: 0 16px 60px rgb(27 26 22 / 15%); }
 .period-dialog::backdrop { background: rgb(34 35 33 / 30%); }
 .period-dialog form { display: grid; gap: 18px; padding: 22px; }
 .date-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
 .date-fields label { display: grid; gap: 5px; font-size: var(--text-label); color: var(--muted); }
-.date-fields input { width: 100%; min-width: 0; min-height: 38px; padding: 6px 8px; font: inherit; font-size: var(--text-body); color: var(--ink); background: white; border: 1px solid var(--line); border-radius: 8px; }
+.date-fields input { width: 100%; min-width: 0; min-height: 38px; padding: 6px 8px; font: inherit; font-size: var(--text-body); color: var(--ink); background: var(--surface); border: 1px solid var(--line); border-radius: 8px; }
 .period-dialog footer { display: flex; justify-content: end; gap: 8px; }
 @media (max-width: 380px) { .date-fields { grid-template-columns: 1fr; } }
 </style>

@@ -74,7 +74,7 @@ function submit() {
 .reason-dialog {
   width: min(28rem, calc(100% - 24px)); max-height: calc(100dvh - 24px);
   margin: auto; padding: 0; border: 1px solid var(--line); border-radius: 18px;
-  background: white; color: var(--ink); font: inherit; box-shadow: 0 16px 60px rgb(27 26 22 / 15%);
+  background: var(--surface); color: var(--ink); font: inherit; box-shadow: 0 16px 60px rgb(27 26 22 / 15%);
 }
 .reason-dialog::backdrop { background: rgb(34 35 33 / 30%); }
 :global(html:has(.reason-dialog[open])) { overflow: hidden; }

@@ -152,6 +152,7 @@ def snapshot(run: ReplayRun) -> dict:
         "downtime_seconds": downtime,
         "finished": run.finished,
         "web_managed": run.web_speed is not None,
+        "speed_multiplier": run.speed_multiplier,
         "as_of": as_of.astimezone(datetime.fromisoformat(run.occurred_at).tzinfo).isoformat() if as_of else None,
     }
 

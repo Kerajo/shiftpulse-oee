@@ -81,10 +81,8 @@ function dismissTooltip() {
 .tooltip-layer { position: absolute; z-index: 2; inset-inline: 0; bottom: calc(100% + 5px); container-type: inline-size; pointer-events: none; }
 .interval-tooltip {
   display: block; width: max-content; max-width: 100%; padding: 4px 8px; border-radius: 6px;
-  background: var(--ink); color: white; font-size: var(--text-label); font-weight: 500;
+  background: var(--ink); color: var(--surface); font-size: var(--text-label); font-weight: 500;
   transform: translateX(clamp(0px, calc(var(--anchor) - 50%), calc(100cqi - 100%)));
 }
-@media (prefers-reduced-motion: no-preference) {
-  .timeline-segment { transition: flex-grow var(--motion-panel) var(--motion-ease); }
-}
+
 </style>

@@ -88,16 +88,25 @@ class Quality(ShiftRow):
         return self
 
 
-class ShiftProduction(BaseModel):
-    shift: ShiftHeader
+class ShiftIntervals(BaseModel):
     intervals: list[Interval]
+
+    def find_stop(self, record_id: str) -> Interval | None:
+        return next((row for row in self.intervals if row.record_id == record_id and row.state == "STOP"), None)
+
+
+class ShiftProduction(ShiftIntervals):
+    shift: ShiftHeader
     quality: Quality
 
 
-class ShiftData(ShiftProduction):
-    cycles: list[Cycle]
+class ShiftEvidence(ShiftIntervals):
     messages: list[Message]
     notes: list[Note]
+
+
+class ShiftData(ShiftProduction, ShiftEvidence):
+    cycles: list[Cycle]
     planned_breaks: list[TimeRange]
 
 
@@ -113,7 +122,7 @@ class Suggestion(BaseModel):
 
 
 def stop_detail(
-    data: ShiftData,
+    data: ShiftEvidence,
     interval: Interval,
     suggestion: dict | None = None,
     decision: Category | None = None,

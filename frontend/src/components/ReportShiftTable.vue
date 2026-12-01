@@ -69,10 +69,10 @@ function sortIcon(key: ReportSort) {
 <style scoped>
 .report-table { min-width: 0; padding: var(--panel-pad-y) var(--panel-pad-x); container: shift-table / inline-size; }
 .table-title { display: flex; align-items: center; gap: 8px; margin-block-end: 14px; }
-.table-title > span { border-radius: 6px; padding: 2px 7px; background: var(--canvas); color: var(--muted); font-size: var(--text-label); }
+.table-title > span { border-radius: 6px; padding: 2px 7px; background: var(--inset); color: var(--muted); font-size: var(--text-label); }
 table { width: 100%; border-spacing: 0; font-variant-numeric: tabular-nums; }
 th, td { text-align: start; padding: 9px clamp(6px, 1cqi, 16px); }
-th { background: var(--canvas); font-size: var(--text-label); color: var(--muted); font-weight: 550; }
+th { background: var(--inset); font-size: var(--text-label); color: var(--muted); font-weight: 550; }
 th:first-child { border-start-start-radius: 8px; border-end-start-radius: 8px; }
 th:last-child { border-start-end-radius: 8px; border-end-end-radius: 8px; }
 th button { display: inline-flex; align-items: center; gap: 4px; border: 0; padding: 2px 0; color: inherit; font: inherit; background: none; border-radius: 2px; }
@@ -80,11 +80,11 @@ th button:hover, th[aria-sort] button { color: var(--ink); }
 th[aria-sort] svg { color: var(--accent); }
 svg { width: 14px; height: 14px; flex: none; }
 tbody tr + tr td { border-block-start: 1px solid var(--line); }
-@media (hover: hover) { tbody tr:hover td { background: #fbfbfa; } }
-.shift-link { display: inline-flex; align-items: center; gap: 7px; padding: 4px 8px; border-radius: 7px; background: var(--canvas); color: var(--ink); font-weight: 650; text-decoration: none; }
+@media (hover: hover) { tbody tr:hover td { background: light-dark(#fbfbfa, #303638); } }
+.shift-link { display: inline-flex; align-items: center; gap: 7px; padding: 4px 8px; border-radius: 7px; background: var(--inset); color: var(--ink); font-weight: 650; text-decoration: none; }
 .shift-link svg { color: var(--muted); width: 12px; }
 .shift-link:is(:hover, :focus-visible), .shift-link:is(:hover, :focus-visible) svg { color: var(--accent); background: var(--accent-tint); }
-.gap-label { display: flex; align-items: center; gap: 4px; width: fit-content; margin-block-start: 4px; color: #805718; font-size: var(--text-label); }
+.gap-label { display: flex; align-items: center; gap: 4px; width: fit-content; margin-block-start: 4px; color: light-dark(#805718, #edc58a); font-size: var(--text-label); }
 .machine { font-weight: 550; }
 .product { display: block; font-size: var(--text-label); font-weight: 400; color: var(--muted); }
 .metric { white-space: nowrap; }
@@ -98,7 +98,7 @@ tbody tr + tr td { border-block-start: 1px solid var(--line); }
 @container shift-table (max-width: 700px) {
   .mobile-sort { display: flex; align-items: end; gap: 6px; margin-block-end: 12px; }
   .mobile-sort label { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: var(--text-label); color: var(--muted); }
-  .mobile-sort select, .mobile-sort button { min-height: 34px; border: 1px solid var(--line); border-radius: 7px; padding: 4px 8px; background: #fff; color: var(--ink); }
+  .mobile-sort select, .mobile-sort button { min-height: 34px; border: 1px solid var(--line); border-radius: 7px; padding: 4px 8px; background: var(--surface); color: var(--ink); }
   .mobile-sort button { display: grid; place-items: center; }
   table, tbody { display: block; }
   thead { display: none; }

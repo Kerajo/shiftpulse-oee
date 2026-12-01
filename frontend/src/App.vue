@@ -1,6 +1,7 @@
 <script setup lang="ts">
+import DashboardSkeleton from './components/DashboardSkeleton.vue'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { api, ApiError, categoryLabels, firstShift, overviewUrl, type Category, type Reason, type RunDiagnostic, type RunEvent, type RunSnapshot, type ShiftChoice, type ShiftSummary, type StopDetail, type Suggestion } from './api'
+import { api, ApiError, categoryLabels, firstShift, overviewUrl, sameShift, type Category, type Reason, type RunDiagnostic, type RunEvent, type RunSnapshot, type ShiftChoice, type ShiftSummary, type StopDetail, type Suggestion } from './api'
 import { date, minutes, number, range } from './format'
 import DowntimeReasonRow from './components/DowntimeReasonRow.vue'
 import { getOverviewStopReview } from './overviewStopReview'
@@ -14,8 +15,9 @@ import StopDecisionActions from './components/StopDecisionActions.vue'
 import type { StopJournalRow } from './components/StopJournal.vue'
 import StopReviewSection from './components/StopReviewSection.vue'
 import UiIcon from './components/UiIcon.vue'
-import PdfDownload from './components/PdfDownload.vue'
+import ReportDownload from './components/ReportDownload.vue'
 import NotificationCenter from './components/NotificationCenter.vue'
+import ThemeToggle from './components/ThemeToggle.vue'
 import type { Notice } from './api'
 import { buildShiftReport } from './pdf/shift'
 
@@ -31,6 +33,11 @@ const reportReturnUrl = originReport?.startsWith('/?') && currentView(new URLSea
   ? originReport : null
 const overviewShift = { machine_id: initialQuery.get('machine') || firstShift.machine_id, shift_id: initialQuery.get('shift') || firstShift.shift_id }
 const view = ref<View>(currentView(initialQuery))
+const lastReportUrl = ref(reportReturnUrl ?? '/?view=report')
+const previousPage = document.referrer ? new URL(document.referrer) : null
+const navigation = performance.getEntriesByType('navigation')[0] as PerformanceNavigationTiming | undefined
+const animateScreen = ref(navigation?.type !== 'reload' && previousPage?.origin === location.origin
+  && currentView(previousPage.searchParams) !== view.value)
 const selected = ref<string | null>(initialQuery.get('stop'))
 const shift = ref<ShiftSummary | null>(null)
 const detail = ref<StopDetail | null>(null)
@@ -72,9 +79,6 @@ const catalogError = ref(false)
 let fetchingCatalog = false
 const choices = ref<ShiftChoice[]>([])
 const requestedLiveShift = ref(initialQuery.has('shift') ? overviewShift : null)
-function sameShift(candidate: ShiftChoice | null, choice: ShiftChoice) {
-  return candidate?.shift_id === choice.shift_id && candidate.machine_id === choice.machine_id
-}
 const liveChoice = computed(() => {
   const requested = requestedLiveShift.value
   if (requested && (!choices.value.length || choices.value.some(item => sameShift(item, requested)))) return requested
@@ -82,7 +86,7 @@ const liveChoice = computed(() => {
 })
 const showingRun = computed(() => sameShift(run.value, liveChoice.value) ? run.value : null)
 const pageShift = computed(() => view.value === 'shift' ? shift.value :
-  [liveShift.value, shift.value].find(item => item?.machine_id === liveChoice.value.machine_id && item.shift_id === liveChoice.value.shift_id))
+  [liveShift.value, shift.value].find(item => sameShift(item, liveChoice.value)))
 const pickerChoice = computed(() => view.value === 'live' ? liveChoice.value : overviewShift)
 const pickerChoices = computed(() => view.value === 'shift' ? catalog.value : choices.value.length ? choices.value : [firstShift])
 let optionsForRun = ''
@@ -110,7 +114,6 @@ function followNotice(notice: Notice, event: MouseEvent) {
 }
 const runError = ref(false)
 const runLoading = ref(true)
-const demoLoading = computed(() => runLoading.value || (loading.value && !shift.value))
 const startingRun = ref(false)
 const startError = ref('')
 const reasonKeys = Object.keys(categoryLabels) as Reason[]
@@ -151,12 +154,18 @@ let replayTimer: ReturnType<typeof setTimeout> | undefined
 let mounted = false
 let pollGeneration = 0
 function viewUrl(target: View) {
-  if (target === 'report') return reportReturnUrl ?? '/?view=report'
-  if (view.value === 'report') return target === 'shift' ? '/' : '/?view=live'
-  if (target === 'shift' && view.value === 'live' && liveChoice.value.shift_id !== overviewShift.shift_id) {
+  if (target === 'report') return lastReportUrl.value
+  if (target === 'shift' && view.value === 'live' && !sameShift(liveChoice.value, overviewShift)) {
     return overviewUrl(liveChoice.value)
   }
   const url = new URL(window.location.href)
+  if (view.value === 'report') {
+    url.search = ''
+    for (const key of ['machine', 'shift', 'returnTo']) {
+      const value = initialQuery.get(key)
+      if (value) url.searchParams.set(key, value)
+    }
+  }
   if (target === 'live') url.searchParams.set('view', 'live')
   else url.searchParams.delete('view')
   if (selected.value) url.searchParams.set('stop', selected.value)
@@ -165,17 +174,17 @@ function viewUrl(target: View) {
 }
 
 function updateUrl() {
+  if (view.value === 'report') return
   window.history.replaceState(null, '', viewUrl(view.value) + window.location.hash)
 }
 
 function navigate(event: MouseEvent, next: View) {
   if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey || event.button !== 0) return
-  if (next === 'report' || view.value === 'report') {
-    if (next === view.value) event.preventDefault()
+  event.preventDefault()
+  if (next === 'shift' && view.value === 'live' && !sameShift(liveChoice.value, overviewShift)) {
+    emit('openShift', overviewUrl(liveChoice.value))
     return
   }
-  if (next === 'shift' && view.value === 'live' && liveChoice.value.shift_id !== overviewShift.shift_id) return
-  event.preventDefault()
   showView(next)
 }
 
@@ -186,13 +195,14 @@ function showView(next: View) {
     return
   }
   if (next === 'live') requestedLiveShift.value = initialQuery.has('shift') ? overviewShift : null
+  if (view.value === 'report') lastReportUrl.value = location.pathname + location.search
   window.history.pushState(null, '', viewUrl(next))
   view.value = next
   window.scrollTo({ top: 0 })
 }
 
 function chooseShift(choice: ShiftChoice) {
-  if (choice.shift_id === pickerChoice.value.shift_id && choice.machine_id === pickerChoice.value.machine_id) return
+  if (sameShift(choice, pickerChoice.value)) return
   if (view.value === 'shift') {
     emit('openShift', overviewUrl(choice))
     return
@@ -214,7 +224,7 @@ async function scrollToSection() {
 
 function restoreLocation() {
   const query = new URLSearchParams(window.location.search)
-  if (query.get('machine') !== initialQuery.get('machine') || query.get('shift') !== initialQuery.get('shift')) return
+  if (currentView(query) !== 'report' && (query.get('machine') !== initialQuery.get('machine') || query.get('shift') !== initialQuery.get('shift'))) return
   view.value = currentView(query)
   const id = query.get('stop')
   if (id && shift.value?.stops.some(stop => stop.record_id === id)) {
@@ -381,7 +391,7 @@ function selectRun(next: RunSnapshot | null) {
   run.value = next
 }
 
-async function startRun(choice: ShiftChoice = firstShift) {
+async function startRun(choice: ShiftChoice) {
   if (startingRun.value || (showingRun.value?.web_managed && !showingRun.value.finished)) return
   startingRun.value = true
   startError.value = ''
@@ -444,15 +454,27 @@ async function pollRun(generation: number) {
   } finally {
     if (generation === pollGeneration) {
       runLoading.value = false
-      replayTimer = setTimeout(() => pollRun(generation), 700)
+      if (view.value === 'live') replayTimer = setTimeout(() => pollRun(generation), 700)
     }
   }
 }
 
+let livePreview: Promise<void> | undefined
+function prepareLivePreview() {
+  if (view.value !== 'report' || !runLoading.value || livePreview || document.hidden) return
+  const generation = pollGeneration
+  livePreview = pollRun(generation).finally(() => {
+    if (generation === pollGeneration) livePreview = undefined
+  })
+}
+
 function syncPolling() {
+  // Если пользователь открыл демонстрацию во время предзагрузки, этот же запрос запустит очередной опрос.
+  if (mounted && !document.hidden && view.value === 'live' && livePreview) return livePreview
+  livePreview = undefined
   pollGeneration++
   clearTimeout(replayTimer)
-  if (mounted && view.value === 'live' && !document.hidden) {
+  if (mounted && !document.hidden && view.value === 'live') {
     return pollRun(pollGeneration)
   }
 }
@@ -462,15 +484,20 @@ watch([view, pageShift], ([current, context]) => {
     : (current === 'shift' ? 'Обзор смены ' : 'Демонстрация ') + (context?.shift_id ?? overviewShift.shift_id)
   document.title = title + ' · ShiftPulse OEE'
 }, { immediate: true })
-watch(view, () => {
+watch(view, (_, previous) => {
+  if (previous !== undefined) animateScreen.value = true
+  if (mounted && view.value !== 'report' && !shift.value && !shiftRequested) requestOverview()
   syncPolling()
 }, { immediate: true })
+let shiftRequested = false
+function requestOverview() {
+  shiftRequested = true
+  void loadCatalog()
+  void loadShift().then(scrollToSection)
+}
 onMounted(() => {
   mounted = true
-  if (view.value !== 'report') {
-    void loadCatalog()
-    void loadShift().then(scrollToSection)
-  }
+  if (view.value !== 'report') requestOverview()
   syncPolling()
   window.addEventListener('popstate', restoreLocation)
   document.addEventListener('visibilitychange', syncPolling)
@@ -497,7 +524,8 @@ onBeforeUnmount(() => {
         <a :href="viewUrl('shift')" aria-label="Обзор смены" :aria-current="view === 'shift' ? 'page' : undefined" @click="navigate($event, 'shift')">
           <UiIcon name="shift" /><span>Обзор<span class="nav-extra"> смены</span></span>
         </a>
-        <a :href="viewUrl('live')" aria-label="Демонстрация" :aria-current="view === 'live' ? 'page' : undefined" @click="navigate($event, 'live')">
+        <a :href="viewUrl('live')" aria-label="Демонстрация" :aria-current="view === 'live' ? 'page' : undefined"
+          @pointerenter="prepareLivePreview" @focus="prepareLivePreview" @click="navigate($event, 'live')">
           <UiIcon name="live" /><span>Демо<span class="nav-extra">нстрация</span></span>
         </a>
         <span class="nav-caption nav-divider">Аналитика</span>
@@ -505,6 +533,7 @@ onBeforeUnmount(() => {
           <UiIcon name="report" /><span>Отчёт<span class="nav-extra"> по сменам</span></span>
         </a>
         <NotificationCenter :revision="noticeRevision" @follow="followNotice" />
+        <ThemeToggle />
       </nav>
       <div v-if="view !== 'report'" class="sidebar-machine">
         <span class="machine-icon"><UiIcon name="mark" /></span>
@@ -514,7 +543,7 @@ onBeforeUnmount(() => {
       </div>
     </header>
 
-    <main id="main-content" class="workspace" tabindex="-1">
+    <main id="main-content" class="workspace" :class="{ 'screen-transition': animateScreen }" tabindex="-1">
       <div v-if="view === 'report'" class="workspace-inner"><ShiftReport /></div>
       <div v-else :key="view" class="workspace-inner" :class="{ 'workspace-live': view === 'live' }">
         <a v-if="reportReturnUrl && view === 'shift'" class="report-back" :href="reportReturnUrl"><UiIcon name="back" />К отчёту по сменам</a>
@@ -529,7 +558,7 @@ onBeforeUnmount(() => {
             <p v-if="pageShift" class="page-meta">
               <span><UiIcon name="calendar" />{{ date(pageShift.start) }}</span><span><UiIcon name="clock" />{{ range(pageShift.start, pageShift.end) }} · UTC+05:00</span><span><UiIcon name="product" />Изделие «{{ pageShift.product }}»</span>
             </p>
-            <p v-else-if="view === 'live' && loading" class="page-meta page-meta-loading" aria-hidden="true">
+            <p v-else-if="loading" class="page-meta page-meta-loading loading-hint" aria-hidden="true">
               <span></span><span></span><span></span>
             </p>
             <p v-else class="page-meta">Термопластавтомат {{ overviewShift.machine_id }}</p>
@@ -543,7 +572,7 @@ onBeforeUnmount(() => {
             </div>
             <span v-if="!overviewActivity && pendingStops.length">На разборе <strong>{{ pendingLabel }}</strong></span>
             <span v-else-if="!overviewActivity && shift?.stops.length" class="review-complete"><UiIcon name="check" />Все остановки разобраны</span>
-            <PdfDownload v-if="shift" :build="() => buildShiftReport(shift!)" :disabled="loading || saving" />
+            <ReportDownload v-if="shift" :build="() => buildShiftReport(shift!)" :disabled="loading || saving" />
           </div>
           <div v-if="view === 'live'" id="live-report-action" class="review-progress"></div>
         </header>
@@ -555,16 +584,12 @@ onBeforeUnmount(() => {
           </div>
         </div>
         <template v-if="view === 'live'">
-          <section v-if="demoLoading" class="surface demo-loading" role="status" aria-busy="true">
-            <h2>Получаем данные прогона…</h2>
-            <div class="demo-loading-readings" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
-          </section>
-          <LiveView v-else :run="showingRun" :events="showingRun ? events : []" :diagnostics="showingRun ? diagnostics : []" :error="runError" :shift="pageShift ?? null"
-            :choice="liveChoice" :starting="startingRun" :start-error="startError" @start="startRun(liveChoice)" />
-          <div v-if="!demoLoading" class="demo-provenance">
+          <LiveView :loading="runLoading" :run="showingRun" :events="showingRun ? events : []" :diagnostics="showingRun ? diagnostics : []" :error="runError" :shift="pageShift ?? null"
+            :choice="liveChoice" :starting="startingRun" :start-error="startError" @start="startRun(liveChoice)" @speed-changed="syncPolling" />
+          <div v-if="!runLoading" class="demo-provenance">
             <DisclosurePanel label="Технические сведения">
-              <p v-if="stopLoading && pageShift?.shift_id === overviewShift.shift_id">Загружаем сведения об остановке…</p>
-              <template v-else-if="detail && pageShift?.shift_id === overviewShift.shift_id">
+              <p v-if="stopLoading && sameShift(pageShift, overviewShift)">Загружаем сведения об остановке…</p>
+              <template v-else-if="detail && sameShift(pageShift, overviewShift)">
                 <dl>
                   <div><dt>Остановка, выбранная в обзоре смены</dt><dd>{{ range(detail.start, detail.end) }} · {{ detail.record_id }}</dd></div>
                   <div v-if="detail.suggestion?.model"><dt>Модель</dt><dd>{{ detail.suggestion.model }}</dd></div>
@@ -583,7 +608,7 @@ onBeforeUnmount(() => {
           </div>
         </template>
         <template v-else>
-          <div v-if="loading && !shift" class="surface loading-panel" role="status" aria-busy="true">Загружаем смену…</div>
+          <DashboardSkeleton v-if="loading && !shift" page="overview" />
           <template v-else-if="shift">
             <ShiftOverview :shift="shift" />
 

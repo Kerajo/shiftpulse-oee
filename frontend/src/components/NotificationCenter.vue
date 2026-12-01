@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import LoadingRows from './LoadingRows.vue'
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { Bell, CheckCheck, ChevronRight, CircleAlert, CircleCheck, CloudOff, ListChecks, X } from '@lucide/vue'
 import { api, categoryLabels, overviewUrl, type Notice } from '../api'
@@ -96,7 +97,7 @@ onBeforeUnmount(() => {
         <div v-if="failed" role="alert" class="notice-message">Не удалось обновить уведомления.
           <button class="text-button" @click="refresh">Повторить</button>
         </div>
-        <p v-else-if="!loaded" class="notice-message" role="status">Загружаем уведомления…</p>
+        <LoadingRows v-else-if="!loaded" class="notice-message" label="Загружаем уведомления" :rows="3" />
         <p v-else-if="!items.length" class="notice-message">Новых уведомлений пока нет.</p>
         <template v-if="items.length">
           <button v-if="unread" type="button" class="notice-read" @click="markRead(items)">
@@ -124,7 +125,7 @@ onBeforeUnmount(() => {
 .notice-trigger { display:flex; align-items:center; gap:12px; padding:8px 16px; min-height:42px; border:0; border-radius:7px; background:transparent; color:var(--muted); font:inherit; font-weight:500; }
 .notice-trigger:hover,.notice-close:hover,.notice-read:hover { background:var(--canvas); color:var(--ink); }
 .notice-trigger b { margin-inline-start:auto; min-width:20px; padding:2px 5px; border-radius:6px; background:var(--accent-tint); color:var(--accent); font-size:12px; }
-.notice-panel { margin:auto; width:min(440px, calc(100% - 24px)); max-height:min(660px, 85dvh); overflow:clip; border:1px solid var(--line); border-radius:18px; padding:0; color:var(--ink); background:white; box-shadow:0 14px 50px #211e191c; }
+.notice-panel { margin:auto; width:min(440px, calc(100% - 24px)); max-height:min(660px, 85dvh); overflow:clip; border:1px solid var(--line); border-radius:18px; padding:0; color:var(--ink); background:var(--surface); box-shadow:0 14px 50px #211e191c; }
 .notice-panel[open] { display:flex; flex-direction:column; }
 :global(html:has(.notice-panel[open])) { overflow:hidden; }
 .notice-panel::backdrop { background:rgb(34 35 33 / 27%); }
@@ -140,7 +141,7 @@ onBeforeUnmount(() => {
 .notice-panel li a:hover { background:var(--canvas); }
 .notice-panel li a:focus-visible { outline-offset:-2px; }
 .notice-icon { align-self:flex-start; display:grid; place-items:center; flex:none; width:34px; height:34px; border-radius:10px; }
-.confirm { color:#265785; background:#eaf2fa; }.clarify,.unavailable { color:#855016; background:#fcf1df; }.finished { color:#34684e; background:#edf5ef; }
+.confirm { color:light-dark(#265785, #a7cefa); background:light-dark(#eaf2fa, #263d50); }.clarify,.unavailable { color:light-dark(#855016, #edc58a); background:light-dark(#fcf1df, #443923); }.finished { color:light-dark(#34684e, #9ed8bb); background:light-dark(#edf5ef, #243c32); }
 .notice-copy { display:grid; gap:3px; font-size:14px; }.notice-copy small,.notice-copy > span { color:var(--muted); }.notice-copy small { font-size:12px; }
 .notice-copy i { display:inline-block; margin-inline-start:7px; vertical-align:middle; width:6px; height:6px; border-radius:50%; background:var(--accent); }
 .notice-arrow { width:14px; margin-inline-start:auto; color:var(--muted); }

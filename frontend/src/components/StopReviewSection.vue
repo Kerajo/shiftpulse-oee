@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import LoadingRows from './LoadingRows.vue'
 import StopDetailPanel, { type StopReviewContent } from './StopDetailPanel.vue'
 import StopJournal, { type StopJournalRow } from './StopJournal.vue'
 
@@ -29,7 +30,7 @@ const emit = defineEmits<{ select: [id: string] }>()
       <template v-if="$slots.actions" #actions><slot name="actions" /></template>
     </StopDetailPanel>
     <section v-else class="surface detail-placeholder" aria-label="Карточка остановки">
-      <p v-if="loading" role="status">Загружаем остановку…</p>
+      <LoadingRows v-if="loading" label="Загружаем остановку" :rows="3" />
       <slot v-else name="empty-detail">
         <p class="muted">Здесь появятся записи по остановке и разбор её причины.</p>
       </slot>

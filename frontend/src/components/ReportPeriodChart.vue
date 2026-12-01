@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { ChevronRight, CirclePause } from '@lucide/vue'
 import { reportOverviewUrl } from '../api'
 import { minutes, number, percent } from '../format'
@@ -23,6 +23,12 @@ const interval = computed(() => {
   return ([1, 2, 2.5, 4, 5, 10].find(n => n * scale >= step) ?? 10) * scale
 })
 const hasPeak = computed(() => longest.value > 0 && rows.value.some(row => row.downtime_seconds < longest.value))
+const fillRevision = ref(0)
+watch([() => rows.value.length, interval], ([count, scale], [previousCount, previousScale]) => {
+  // При сужении выборки с прежней шкалой высота оставшихся столбцов не меняется.
+  // Повторяем их обычную анимацию роста. При смене шкалы уже работает плавный переход высоты.
+  if (count < previousCount && scale === previousScale) fillRevision.value++
+})
 function isPeak(row: ReportShift) { return hasPeak.value && row.downtime_seconds === longest.value }
 function chartLinkLabel(row: ReportShift) {
   const gap = row.missing_seconds > 0 ? ' · часть смены без связи' : ''
@@ -49,7 +55,7 @@ function chartLinkLabel(row: ReportShift) {
             <a v-for="row in rows" :key="row.machine_id + '/' + row.shift_id" :href="reportOverviewUrl(row)"
               :class="{ peak: isPeak(row) }" :aria-label="chartLinkLabel(row)" :title="chartLinkLabel(row)">
               <span class="bar-slot" aria-hidden="true"><span class="bar" :style="{ height: row.downtime_seconds / (interval * 120) * 100 + '%' }">
-                <span class="value">{{ minutes(row.downtime_seconds) }}</span>
+                <i :key="fillRevision" class="column-fill"></i><span class="value">{{ minutes(row.downtime_seconds) }}</span>
               </span></span>
               <span class="code" aria-hidden="true">{{ row.shift_id }}</span>
             </a>
@@ -72,7 +78,9 @@ function chartLinkLabel(row: ReportShift) {
         <ul>
           <li v-for="row in highestRejects" :key="row.machine_id + '/' + row.shift_id">
             <a :href="reportOverviewUrl(row)" :aria-label="`Открыть смену ${row.shift_id}, ${row.machine_id}. Доля брака ${percent(row.reject_ratio)}`">
-              <b>{{ row.shift_id }}</b><span>{{ row.machine_id }}</span><strong>{{ percent(row.reject_ratio) }}</strong><ChevronRight aria-hidden="true" />
+              <b>{{ row.shift_id }}</b><span>{{ row.machine_id }}</span>
+              <i class="rank-meter" aria-hidden="true"><i :style="{ width: ((row.reject_ratio ?? 0) / (highestRejects[0]?.reject_ratio || 1)) * 100 + '%' }" /></i>
+              <strong>{{ percent(row.reject_ratio) }}</strong><ChevronRight aria-hidden="true" />
             </a>
           </li>
         </ul>
@@ -92,10 +100,10 @@ function chartLinkLabel(row: ReportShift) {
 .chart-key span { display: inline-flex; align-items: center; gap: 6px; }
 .peak-key { width: 8px; height: 8px; border-radius: 50%; background: var(--accent); }
 .average-key { width: 14px; border-top: 1px dashed #75716d; }
-.average-guide { position: absolute; inset-inline: 0; border-top: 1px dashed #99958e; pointer-events: none; }
+.average-guide { position: absolute; inset-inline: 0; border-top: 1px dashed light-dark(#99958e, #a4afbd); pointer-events: none; }
 .card-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 14px; margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--line); }
 .foot-main { display: flex; align-items: center; gap: 10px; }
-.foot-main svg { width: 32px; height: 32px; padding: 7px; stroke-width: 1.6; color: #675c56; background: #f5f3f1; border-radius: 9px; }
+.foot-main svg { width: 32px; height: 32px; padding: 7px; stroke-width: 1.6; color: light-dark(#675c56, #b9c2c2); background: light-dark(#f5f3f1, #303638); border-radius: 9px; }
 .foot-main div, .card-foot p { display: grid; gap: 1px; }
 .foot-main span { font-size: var(--text-body); }
 .foot-main b { font-size: 1.55rem; font-weight: 580; line-height: 1.15; letter-spacing: -.03em; }
@@ -122,15 +130,28 @@ function chartLinkLabel(row: ReportShift) {
 .columns::before { content: ''; pointer-events: none; position: absolute; inset: 0 0 auto; height: calc(var(--height) + 1px); border-block: 1px solid var(--line); background: linear-gradient(var(--line), var(--line)) center / 100% 1px no-repeat; }
 .columns a { position: relative; color: var(--muted); min-width: 0; text-align: center; text-decoration: none; }
 .bar-slot { height: var(--height); display: flex; align-items: end; justify-content: center; }
-.bar { position: relative; width: min(72%, 44px); background: repeating-linear-gradient(135deg,#f3f2ef 0 4px,#dedbd5 4px 5.5px); border-radius: 6px 6px 2px 2px; }
-.value { position: absolute; bottom: calc(100% + 3px); left: 50%; transform: translateX(-50%); padding: 1px 3px; background: #fff; border-radius: 3px; font-size: var(--text-label); font-variant-numeric: tabular-nums; line-height: 1; color: var(--ink); }
+.bar { position: relative; width: min(72%, 44px); }
+.column-fill { display: block; height: 100%; background: repeating-linear-gradient(135deg,var(--chart-fill) 0 4px,var(--chart-stripe) 4px 5.5px); border-radius: 6px 6px 2px 2px; }
+.value { position: absolute; bottom: calc(100% + 3px); left: 50%; transform: translateX(-50%); padding: 1px 3px; background: var(--surface); border-radius: 3px; font-size: var(--text-label); font-variant-numeric: tabular-nums; line-height: 1; color: var(--ink); }
 .code { display: block; padding-top: 7px; font-size: var(--text-label); }
-.peak .bar { background: var(--accent); }
+.peak .column-fill { background: var(--accent); }
 .columns a:focus-visible .bar { outline: 1px solid currentColor; }
-@media (hover: hover) { .columns a:hover .bar { box-shadow: inset 0 0 0 1px currentColor; } }
+@media (hover: hover) { .columns a:hover .column-fill { box-shadow: inset 0 0 0 1px currentColor; } }
 .peak .value, .peak .code { color: var(--accent); font-weight: 650; }
 .columns a:hover .code, .columns a:focus-visible .code { text-decoration: underline; color: var(--accent); }
 .columns a:focus-visible { outline-offset: -2px; border-radius: 3px; }
+.rank-meter { display: none; }
+html[data-theme='dark'] .column-fill { background: linear-gradient(to top, #424142, #717072); border-radius: 7px 7px 2px 2px; }
+html[data-theme='dark'] .peak .column-fill { background: linear-gradient(to top, #a34439, var(--accent)); }
+html[data-theme='dark'] .peak .value { background: var(--accent); color: #201615; padding-inline: 6px; border-radius: 5px; }
+html[data-theme='dark'] .reject-ranking { border: 0; padding: 0; }
+html[data-theme='dark'] .reject-ranking h3 { margin-bottom: 9px; color: var(--muted); }
+html[data-theme='dark'] .reject-ranking ul { display: grid; gap: 4px; }
+html[data-theme='dark'] .reject-ranking a { grid-template-columns: auto auto minmax(0, 1fr) auto 14px; background: var(--inset); padding: 8px 10px; }
+html[data-theme='dark'] .reject-ranking a:is(:hover, :focus-visible) { background: #343232; }
+html[data-theme='dark'] .rank-meter { display: block; height: 4px; background: #393839; border-radius: 4px; overflow: hidden; }
+.rank-meter i { display: block; height: 100%; background: var(--chart-stripe); border-radius: inherit; }
+.reject-ranking li:first-child .rank-meter i { background: var(--accent); }
 @container report (max-width: 760px) {
   .period-story { grid-template-columns: 1fr; }
   .rejects { display: grid; grid-template-columns: 1fr 1.3fr; align-items: start; }
@@ -146,7 +167,7 @@ function chartLinkLabel(row: ReportShift) {
   .columns { min-width: calc(var(--count) * 28px); }
 }
 @media (forced-colors: active) {
-  .bar { background: CanvasText; forced-color-adjust: none; }
-  .peak .bar { background: Highlight; }
+  .column-fill { background: CanvasText; forced-color-adjust: none; }
+  .peak .column-fill { background: Highlight; }
 }
 </style>

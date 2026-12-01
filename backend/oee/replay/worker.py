@@ -28,7 +28,8 @@ def active_web_run():
     )
 
 
-def start_web_replay(session: Session, speed: float, machine_id: str = MACHINE_ID, shift_id: str = SHIFT_ID) -> dict:
+def start_web_replay(session: Session, speed: float, machine_id: str = MACHINE_ID, shift_id: str = SHIFT_ID,
+                     speed_multiplier: int = 1) -> dict:
     # Блокируем строку смены до поиска активного прогона: два одновременных нажатия должны вернуть один run_id.
     if session.get(ShiftRecord, (machine_id, shift_id), with_for_update=True) is None:
         raise ReplayShiftNotFound("Выбранная смена не загружена.")
@@ -43,6 +44,7 @@ def start_web_replay(session: Session, speed: float, machine_id: str = MACHINE_I
     accept_event(session, first)
     run = session.get(ReplayRun, run_id)
     run.web_speed = speed
+    run.speed_multiplier = speed_multiplier
     initialize_diagnostics(session, run, shift)
     return snapshot(run)
 
@@ -55,6 +57,22 @@ def configured_speed() -> float:
     if not math.isfinite(speed) or speed <= 0:
         raise ValueError("Ускорение эмулятора должно быть положительным конечным числом.")
     return speed
+
+
+def clock_origin(run: ReplayRun) -> datetime:
+    if run.clock_origin is not None:
+        return utc(run.clock_origin)
+    return utc(run.created_at) + timedelta(seconds=INITIAL_DISPLAY_SECONDS)
+
+
+def set_replay_speed(run: ReplayRun, multiplier: int, now: datetime) -> None:
+    if run.speed_multiplier == multiplier:
+        return
+    origin = clock_origin(run)
+    if now > origin:
+        # Сдвигаем начало отсчёта так, чтобы в момент переключения часы смены показывали прежнее время.
+        run.clock_origin = now - (now - origin) * (run.speed_multiplier / multiplier)
+    run.speed_multiplier = multiplier
 
 
 class ReplayWorker:
@@ -73,9 +91,9 @@ class ReplayWorker:
                 self._advance_run(session, run, self.schedules[run.run_id], now or datetime.now(timezone.utc))
 
     def _advance_run(self, session: Session, run: ReplayRun, events: list[ReplayEventBody], now: datetime) -> None:
-        elapsed = (now - utc(run.created_at)).total_seconds() - INITIAL_DISPLAY_SECONDS
+        elapsed = (now - clock_origin(run)).total_seconds()
         first, last = events[0], events[-1]
-        seconds = min((last.occurred_at - first.occurred_at).total_seconds(), max(0, elapsed * run.web_speed))
+        seconds = min((last.occurred_at - first.occurred_at).total_seconds(), max(0, elapsed * run.web_speed * run.speed_multiplier))
         target = first.occurred_at + timedelta(seconds=seconds)
         # Цикл и остановку с одной меткой времени публикуем вместе, даже если для этого надо увеличить пакет.
         end = min(run.last_seq + 64, len(events))

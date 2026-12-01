@@ -83,6 +83,7 @@ export interface StopDetail {
 export interface RunSnapshot {
   run_id: string
   web_managed: boolean
+  speed_multiplier: 1 | 2
   machine_id: string
   shift_id: string
   state: MachineState | null
@@ -131,9 +132,14 @@ export interface Notice extends ShiftChoice {
 }
 export const firstShift: ShiftChoice = { machine_id: 'TPA-01', shift_id: 'S01' }
 
+// В таблице shifts смену определяет пара machine_id и shift_id: код смены может повторяться у разных станков.
+export function sameShift(candidate: ShiftChoice | null | undefined, choice: ShiftChoice) {
+  return candidate?.shift_id === choice.shift_id && candidate.machine_id === choice.machine_id
+}
+
 export function overviewUrl(shift: ShiftChoice, stopId?: string) {
   const query = new URLSearchParams()
-  if (shift.shift_id !== firstShift.shift_id || shift.machine_id !== firstShift.machine_id) {
+  if (!sameShift(shift, firstShift)) {
     query.set('machine', shift.machine_id)
     query.set('shift', shift.shift_id)
   }
@@ -184,7 +190,10 @@ export const api = {
   stop: (shift: ShiftChoice, id: string) => request<StopDetail>(stopPath(shift, id)),
   suggest: (shift: ShiftChoice, id: string, reuse = false) => request<Suggestion>(`${stopPath(shift, id)}/suggestion${reuse ? '?reuse=true' : ''}`, 'POST'),
   decide: (shift: ShiftChoice, id: string, category: Category) => request<unknown>(`${stopPath(shift, id)}/decision`, 'PUT', { category }),
-  startRun: (shift: ShiftChoice) => request<RunSnapshot>('/api/runs/start', 'POST', shift),
+  startRun: (shift: ShiftChoice, speed: 1 | 2 = 1) =>
+    request<RunSnapshot>('/api/runs/start', 'POST', { ...shift, speed_multiplier: speed }),
+  setRunSpeed: (id: string, speed: 1 | 2) =>
+    request<{ speed_multiplier: 1 | 2 }>(`/api/runs/${encodeURIComponent(id)}/speed`, 'PUT', { speed_multiplier: speed }),
   runOptions: () => request<ShiftChoice[]>('/api/runs/options'),
   latestRun: async (shift?: ShiftChoice) => {
     const query = shift ? '?' + new URLSearchParams({ machine_id: shift.machine_id, shift_id: shift.shift_id }) : ''

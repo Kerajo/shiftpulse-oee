@@ -50,7 +50,7 @@ const groups = computed(() => [
   { title: 'Сообщение станка', icon: 'mark', entries: props.messages, empty: props.emptyMessages },
   { title: 'Заметка мастера', icon: 'note', entries: props.notes, empty: props.emptyNotes },
 ] as const)
-// Polls can return fresh objects for the same analysis. Replay the entrance only for changed content.
+// Опрос может вернуть тот же разбор в новом объекте. Ключ по содержимому запускает анимацию только при изменении записи.
 const summaryKey = computed(() => {
   const { state, heading, category, explanation, description, question, meta } = props.summary
   return JSON.stringify([props.recordId, state, heading, category, explanation, description, question, meta])

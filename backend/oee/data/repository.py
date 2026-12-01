@@ -1,12 +1,13 @@
 from pathlib import Path
 
+from pydantic import BaseModel
 from sqlalchemy import select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
 from oee.data.csv_import import load_s01
 from oee.data.models import ShiftRecord, StopReview
-from oee.domain.shift import Category, Interval, ShiftData, Suggestion, stop_detail, summarize
+from oee.domain.shift import Category, ShiftData, ShiftEvidence, ShiftIntervals, ShiftProduction, Suggestion, stop_detail, summarize
 
 
 def import_s01(session: Session, data_dir: Path) -> dict:
@@ -59,6 +60,21 @@ def get_shift_data(session: Session, machine_id: str, shift_id: str, *, lock: bo
     return ShiftData.model_validate(record.source) if record is not None else None
 
 
+def select_source_sections(model: type[BaseModel]):
+    # В shifts.source лежат в том числе все циклы смены. Выбираем только разделы для запрошенного экрана.
+    return select(*(ShiftRecord.source[name].label(name) for name in model.model_fields))
+
+
+def _read_sections[T: BaseModel](
+    session: Session, machine_id: str, shift_id: str, model: type[T], *, lock: bool = False,
+) -> T | None:
+    query = select_source_sections(model).where(ShiftRecord.machine_id == machine_id, ShiftRecord.shift_id == shift_id)
+    if lock:
+        query = query.with_for_update()
+    row = session.execute(query).mappings().one_or_none()
+    return model.model_validate(row) if row is not None else None
+
+
 def _read_reviews(session: Session, machine_id: str, shift_id: str) -> dict:
     reviews = session.scalars(
         select(StopReview).where(StopReview.machine_id == machine_id, StopReview.shift_id == shift_id)
@@ -67,17 +83,10 @@ def _read_reviews(session: Session, machine_id: str, shift_id: str) -> dict:
 
 
 def get_shift_summary(session: Session, machine_id: str, shift_id: str) -> dict | None:
-    data = get_shift_data(session, machine_id, shift_id)
+    data = _read_sections(session, machine_id, shift_id, ShiftProduction)
     if data is None:
         return None
     return summarize(data, _read_reviews(session, machine_id, shift_id))
-
-
-def _find_stop(data: ShiftData, record_id: str) -> Interval | None:
-    return next(
-        (row for row in data.intervals if row.record_id == record_id and row.state == "STOP"),
-        None,
-    )
 
 
 def same_evidence(left: dict, right: dict) -> bool:
@@ -87,8 +96,10 @@ def same_evidence(left: dict, right: dict) -> bool:
 def get_stop_detail(
     session: Session, machine_id: str, shift_id: str, record_id: str, *, lock: bool = False
 ) -> dict | None:
-    data = get_shift_data(session, machine_id, shift_id, lock=lock)
-    interval = _find_stop(data, record_id) if data is not None else None
+    data = _read_sections(session, machine_id, shift_id, ShiftEvidence, lock=lock)
+    if data is None:
+        return None
+    interval = data.find_stop(record_id)
     if interval is None:
         return None
     review = session.get(StopReview, (machine_id, shift_id, record_id))
@@ -100,8 +111,8 @@ def get_stop_detail(
 def _save_review(
     session: Session, machine_id: str, shift_id: str, record_id: str, **values
 ) -> bool:
-    data = get_shift_data(session, machine_id, shift_id, lock=True)
-    if data is None or _find_stop(data, record_id) is None:
+    data = _read_sections(session, machine_id, shift_id, ShiftIntervals, lock=True)
+    if data is None or data.find_stop(record_id) is None:
         return False
     statement = insert(StopReview).values(
         machine_id=machine_id,

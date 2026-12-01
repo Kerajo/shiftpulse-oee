@@ -6,6 +6,7 @@ from sqlalchemy import select, tuple_
 from sqlalchemy.orm import Session
 
 from oee.data.models import ShiftRecord, StopReview
+from oee.data.repository import select_source_sections
 from oee.domain.report import ReportCatalog, ShiftReport, build_report, shift_date
 from oee.domain.shift import ShiftProduction, parse_time
 
@@ -27,7 +28,7 @@ def get_shift_report(session: Session, date_from: date | None, date_to: date | N
     decisions = defaultdict(dict)
     # Для показателей достаточно разделов shift, intervals и quality из shifts.source.
     # Из stop_reviews берём только подтверждённые причины для разбивки простоя.
-    sections = select(*(ShiftRecord.source[name].label(name) for name in ShiftProduction.model_fields))
+    sections = select_source_sections(ShiftProduction)
     reviews = select(StopReview.machine_id, StopReview.shift_id, StopReview.record_id, StopReview.decision).where(
         StopReview.decision.is_not(None)
     )

@@ -85,6 +85,6 @@ def readiness() -> dict[str, str]:
             version = session.execute(text("SELECT version_num FROM alembic_version")).scalar_one_or_none()
     except SQLAlchemyError as exc:
         raise HTTPException(503, "База данных ещё не готова.") from exc
-    if version != "0005_remove_demo_reset":
+    if version != "0006_replay_speed":
         raise HTTPException(503, "Миграции базы данных ещё не применены.")
     return {"status": "ready"}

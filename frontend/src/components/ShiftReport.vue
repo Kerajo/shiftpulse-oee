@@ -1,4 +1,10 @@
+<script lang="ts">
+// При возврате показываем последний отчёт для тех же фильтров, пока сервер обновляет показатели.
+let lastReport: { filters: string; data: ShiftReportData } | undefined
+</script>
+
 <script setup lang="ts">
+import DashboardSkeleton from './DashboardSkeleton.vue'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { ChevronRight, RadioTower } from '@lucide/vue'
 import { reportOverviewUrl } from '../api'
@@ -6,7 +12,7 @@ import { date, duration, minutes, percent, range } from '../format'
 import { getShiftReport, type ShiftReportData } from '../reportApi'
 import { reasonsByMachine, type ReportSort, type SortDirection } from '../reportPresentation'
 import { buildPeriodReport } from '../pdf/period'
-import PdfDownload from './PdfDownload.vue'
+import ReportDownload from './ReportDownload.vue'
 import PeriodCalculations from './PeriodCalculations.vue'
 import DisclosurePanel from './DisclosurePanel.vue'
 import ChoicePicker from './ChoicePicker.vue'
@@ -33,8 +39,9 @@ const sort = ref<ReportSort>(keys.includes(initialSort) ? initialSort : 'shift_i
 const initialDirection = query.get('dir')
 const direction = ref<SortDirection>(initialDirection === 'asc' || initialDirection === 'desc'
   ? initialDirection : keys.includes(initialSort) ? 'desc' : 'asc')
-const report = ref<ShiftReportData | null>(null)
-const available = ref<ShiftReportData['available']>({ machine_ids: [], date_from: null, date_to: null })
+const filterKey = computed(() => JSON.stringify([from.value, to.value, machine.value]))
+const report = ref<ShiftReportData | null>(lastReport?.filters === filterKey.value ? lastReport.data : null)
+const available = ref<ShiftReportData['available']>(report.value?.available ?? { machine_ids: [], date_from: null, date_to: null })
 const machineOptions = computed(() => [
   { value: '', label: 'Все станки' },
   ...[...new Set([...available.value.machine_ids, machine.value])].filter(Boolean).map(id => ({ value: id, label: id })),
@@ -139,6 +146,7 @@ watch([from, to, machine, attempt], async (_, __, onCleanup) => {
   try {
     const result = await getShiftReport(from.value, to.value, machine.value, controller.signal)
     if (controller.signal.aborted) return
+    lastReport = { filters: filterKey.value, data: result }
     report.value = result
     available.value = result.available
     loading.value = false
@@ -160,7 +168,8 @@ onBeforeUnmount(() => window.removeEventListener('pageshow', restored))
     <header class="report-heading">
       <div><h1>Отчёт по сменам</h1>
         <p class="muted">
-          <span v-if="!invalidRange && report && !loading">Смен: {{ report.totals.shift_count }} · Станков: {{ report.machines.length }}</span>
+          <span v-if="!invalidRange && report">Смен: {{ report.totals.shift_count }} · Станков: {{ report.machines.length }}</span>
+          <span v-if="loading && report" class="loading-hint" role="status"> · Обновляем данные…</span>
         </p>
       </div>
       <div class="filters" role="group" aria-label="Фильтры отчёта">
@@ -171,7 +180,7 @@ onBeforeUnmount(() => window.removeEventListener('pageshow', restored))
           <ChoicePicker :choices="machineOptions" :value="machine" :display="machine || 'Все станки'"
             :label="'Станок: ' + (machine || 'Все станки')" group-label="Станки" @select="machine = $event" />
         </div>
-        <PdfDownload class="period-download" :build="exportPeriod"
+        <ReportDownload class="period-download" :build="exportPeriod"
           :disabled="loading || !totals?.shift_count" />
       </div>
     </header>
@@ -180,9 +189,7 @@ onBeforeUnmount(() => window.removeEventListener('pageshow', restored))
     <div v-else-if="failed" class="error-banner" role="alert">
       Не удалось загрузить отчёт. <button class="text-button" @click="attempt++">Повторить</button>
     </div>
-    <div v-else-if="loading" class="surface loading-story" role="status" aria-busy="true" aria-label="Загружаем отчёт">
-      <span class="skeleton" aria-hidden="true"></span><span class="skeleton" aria-hidden="true"></span>
-    </div>
+    <DashboardSkeleton v-else-if="loading && !report" page="report" />
     <section v-else-if="!totals?.shift_count" class="surface empty">
       <h2>За этот период смен нет</h2>
     </section>
@@ -281,9 +288,7 @@ onBeforeUnmount(() => window.removeEventListener('pageshow', restored))
 .machine-filter :deep(.shift-picker) { width: 100%; min-width: 0; }
 .machine-filter :deep(.picker-panel) { width: 100%; }
 .section, .empty { padding: var(--panel-pad-y) var(--panel-pad-x); }
-.loading-story { display: grid; grid-template-columns: 1fr 2fr; gap: 28px; min-height: 278px; align-items: center; padding: 24px var(--panel-pad-x); }
-.skeleton { display: block; height: 80px; border-radius: 8px; background: var(--canvas); }
-.coverage { display: flex; align-items: baseline; gap: 10px; margin-block-end: 16px; padding: 10px 14px; color: #704b18; background: #fcf5e8; border-radius: 9px; }
+.coverage { display: flex; align-items: baseline; gap: 10px; margin-block-end: 16px; padding: 10px 14px; color: light-dark(#704b18, #edc58a); background: light-dark(#fcf5e8, #352e27); border-radius: 9px; }
 .coverage .icon { align-self: flex-start; margin-block-start: 2px; }
 .coverage > div { display: flex; align-items: baseline; flex-wrap: wrap; gap: 2px 12px; }
 .coverage strong { font-weight: 600; }
@@ -298,7 +303,7 @@ onBeforeUnmount(() => window.removeEventListener('pageshow', restored))
 .comparison thead th { vertical-align: middle; background: var(--canvas); color: var(--muted); font-size: var(--text-label); font-weight: 500; }
 .comparison thead th:first-child { width: 26%; border-radius: 10px 0 0 10px; }
 .comparison thead th:last-child { border-radius: 0 10px 10px 0; }
-.machine-link { display: inline-flex; align-items: center; gap: 5px; padding: 3px 7px; background: white; color: var(--ink); border: 1px solid var(--line); border-radius: 7px; font-size: var(--text-body); font-weight: 650; white-space: nowrap; }
+.machine-link { display: inline-flex; align-items: center; gap: 5px; padding: 3px 7px; background: var(--surface); color: var(--ink); border: 1px solid var(--line); border-radius: 7px; font-size: var(--text-body); font-weight: 650; white-space: nowrap; }
 .machine-link svg, .signal-gap svg { width: 14px; height: 14px; flex: none; }
 .machine-link:is(:hover, :focus-visible) { color: var(--accent); border-color: var(--accent); }
 .compare-product { margin-inline-start: 8px; overflow-wrap: anywhere; }
@@ -311,7 +316,7 @@ onBeforeUnmount(() => window.removeEventListener('pageshow', restored))
 .compare-track { width: clamp(60px, 10cqi, 150px); height: 5px; background: var(--line); border-radius: 4px; overflow: hidden; }
 .compare-track i { display: block; height: 100%; background: #8b918b; border-radius: inherit; }
 .oee-row .compare-track i { background: var(--accent); }
-.signal-gap { display: inline-flex; align-items: center; gap: 5px; padding: 2px 7px; border-radius: 6px; color: #78501b; background: #fcf5e8; }
+.signal-gap { display: inline-flex; align-items: center; gap: 5px; padding: 2px 7px; border-radius: 6px; color: light-dark(#78501b, #edc58a); background: light-dark(#fcf5e8, #443923); }
 @container report (max-width: 580px) {
   .comparison :is(th, td) { padding: 9px 4px; }
   .comparison thead th:first-child { width: 32%; }
@@ -340,6 +345,5 @@ onBeforeUnmount(() => window.removeEventListener('pageshow', restored))
   .period-filter { grid-column: 1; grid-row: 1; }
   .machine-filter { justify-self: end; }
   .period-download { grid-column: 2; grid-row: 1; justify-self: end; }
-  .loading-story { min-height: 420px; grid-template-columns: 1fr; }
 }
 </style>

@@ -19,7 +19,7 @@ async function checkReplayHistory(browser, origin) {
       produced: s2.produced, downtime_seconds: s2.downtime_seconds,
     }
     const running = {
-      ...third, run_id: 'history-test-03', web_managed: true, finished: false, state: 'RUN',
+      ...third, run_id: 'history-test-03', web_managed: true, speed_multiplier: 1, finished: false, state: 'RUN',
       occurred_at: s3.start, as_of: s3.start, cycles: 0, produced: 0, downtime_seconds: 0,
     }
     const events = [
@@ -36,10 +36,15 @@ async function checkReplayHistory(browser, origin) {
       const request = route.request()
       const url = new URL(request.url())
       if (url.pathname === '/api/runs/start' && request.method() === 'POST') {
-        assert.deepEqual(request.postDataJSON(), third)
+        assert.deepEqual(request.postDataJSON(), { ...third, speed_multiplier: 1 })
         latest = running
         starts++
         return route.fulfill({ json: running })
+      }
+      if (url.pathname === '/api/runs/' + running.run_id + '/speed' && request.method() === 'PUT') {
+        assert.deepEqual(request.postDataJSON(), { speed_multiplier: 2 })
+        running.speed_multiplier = 2
+        return route.fulfill({ json: { speed_multiplier: 2 } })
       }
       if (request.method() !== 'GET') return route.fulfill({ status: 405 })
       if (url.pathname === '/api/runs/options') return route.fulfill({ json: options })
@@ -65,18 +70,25 @@ async function checkReplayHistory(browser, origin) {
       await page.getByRole('group', { name: 'Смены', exact: true }).getByRole('button', { name: new RegExp(shiftId) }).click()
       await page.getByRole('heading', { name: 'Ход смены ' + shiftId }).waitFor()
     }
+    const speed = page.getByRole('button', { name: 'Двойная скорость' })
     async function checkSecond() {
       await page.getByText('Прогон завершён', { exact: true }).waitFor()
+      assert.equal(await speed.count(), 0)
       await page.getByRole('region', { name: 'Прокрутка ленты событий' }).getByText(note.text).waitFor()
-      await page.locator('#live-report-action').getByRole('button', { name: 'Скачать PDF', exact: true }).waitFor()
+      await page.locator('#live-report-action').getByRole('button', { name: 'Скачать отчёт', exact: true }).waitFor()
       const cycles = page.locator('.run-metrics div').filter({ has: page.getByText('Циклы', { exact: true }) }).locator('dd')
       assert.equal(Number((await cycles.innerText()).replace(/\s/g, '')), saved.cycles)
     }
     await page.goto(origin + '/?view=live')
     await checkSecond()
     await choose('S03')
+    await page.getByText('До запуска', { exact: true }).waitFor()
+    assert.equal(await speed.count(), 0)
     await page.getByRole('button', { name: 'Запустить S03', exact: true }).click()
     await page.getByRole('button', { name: 'Эмулятор работает', exact: true }).waitFor()
+    assert.equal(await speed.getAttribute('aria-pressed'), 'false')
+    await speed.click()
+    await page.getByRole('button', { name: 'Двойная скорость', pressed: true }).waitFor()
     await choose('S02')
     await checkSecond()
     assert.ok(await page.locator('.run-action').isEnabled())
@@ -98,7 +110,7 @@ async function checkReplayHistory(browser, origin) {
     assert.ok(await page.locator('.run-action').isEnabled())
     await choose('S04')
     await page.getByText('До запуска', { exact: true }).waitFor()
-    assert.equal(await page.getByRole('button', { name: 'Скачать PDF' }).count(), 0)
+    assert.equal(await page.getByRole('button', { name: 'Скачать отчёт' }).count(), 0)
     assert.ok(await page.locator('.run-action').isEnabled())
     assert.equal(starts, 1)
   } finally {

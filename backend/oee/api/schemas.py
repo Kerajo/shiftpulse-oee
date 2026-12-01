@@ -101,6 +101,14 @@ class ShiftChoice(BaseModel):
     shift_id: str = Field(min_length=1, max_length=100)
 
 
+class ReplaySpeed(BaseModel):
+    speed_multiplier: Literal[1, 2]
+
+
+class StartReplay(ShiftChoice):
+    speed_multiplier: Literal[1, 2] = 1
+
+
 class RunSnapshot(BaseModel):
     run_id: str
     machine_id: str
@@ -112,6 +120,7 @@ class RunSnapshot(BaseModel):
     downtime_seconds: float
     finished: bool
     web_managed: bool = Field(description="Прогон запущен кнопкой и воспроизводится сервером.")
+    speed_multiplier: Literal[1, 2] = Field(description="Множитель относительно обычной скорости демонстрации.")
     as_of: SourceTime | None = Field(default=None, description="Текущее время на часах нового веб-прогона, включая простой.")
 
 

@@ -6,6 +6,7 @@ type Choice = { value: string; label: string; detail?: string; subtitle?: string
 const props = defineProps<{
   choices: Choice[]; value: string; display: string; label: string; groupLabel: string
   prefix?: string; hint?: string; disabled?: boolean
+  buttonTrigger?: boolean
 }>()
 const emit = defineEmits<{ select: [value: string]; open: [] }>()
 const root = ref<HTMLElement>()
@@ -73,12 +74,15 @@ onBeforeUnmount(() => {
 
 <template>
   <div ref="root" class="shift-picker" @keydown.esc.stop.prevent="close(true)">
-    <button ref="trigger" type="button" class="shift-trigger" :disabled="disabled"
+    <button ref="trigger" type="button" :class="buttonTrigger ? 'button secondary' : 'shift-trigger'" :disabled="disabled"
       :aria-label="label" :aria-expanded="open" :aria-controls="id"
       @click="open ? close() : expand()" @keydown.down.prevent="expand">
-      <span v-if="prefix" class="shift-prefix">{{ prefix }}</span>
-      <strong>{{ display }}</strong>
-      <UiIcon name="arrow" />
+      <template v-if="buttonTrigger"><slot name="icon" />{{ display }}</template>
+      <template v-else>
+        <span v-if="prefix" class="shift-prefix">{{ prefix }}</span>
+        <strong>{{ display }}</strong>
+        <UiIcon name="arrow" />
+      </template>
     </button>
     <Transition name="shift-menu" @after-leave="finishClose">
       <div v-show="open" :id="id" ref="panel" class="picker-panel" :style="{ left: offset + 'px' }"
@@ -99,7 +103,7 @@ onBeforeUnmount(() => {
 <style scoped>
 .shift-picker { position: relative; inline-size: 200px; min-inline-size: max-content; }
 .shift-trigger, .picker-panel button { color: var(--ink); font: inherit; }
-.shift-trigger { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 38px; padding: 6px 12px; border: 1px solid var(--line); border-radius: 10px; background: white; font-size: var(--text-body); }
+.shift-trigger { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 38px; padding: 6px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); font-size: var(--text-body); }
 .shift-trigger strong { margin-inline-end: auto; font-weight: 600; }
 .shift-prefix { color: var(--muted); }
 .shift-trigger:not(:disabled):hover, .shift-trigger[aria-expanded=true] { border-color: var(--accent); }
@@ -109,7 +113,7 @@ onBeforeUnmount(() => {
 .picker-panel {
   position: absolute; z-index: 5; top: calc(100% + 6px); width: min(200px, calc(100vw - 16px));
   max-height: min(25rem, 56dvh); overflow-y: auto; overscroll-behavior: contain; padding: 5px;
-  background: white; border: 1px solid var(--line); border-radius: 11px; box-shadow: 0 4px 14px rgb(34 35 33 / 10%);
+  background: var(--surface); border: 1px solid var(--line); border-radius: 11px; box-shadow: 0 4px 14px rgb(34 35 33 / 10%);
   transform-origin: top center;
 }
 .picker-panel p { padding: 6px; color: var(--muted); font-size: var(--text-label); }

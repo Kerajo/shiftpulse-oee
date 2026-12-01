@@ -1,16 +1,17 @@
 import os
+from datetime import datetime, timezone
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from oee.api.schemas import RunSnapshot, RunUpdates, ShiftChoice, error
+from oee.api.schemas import ReplaySpeed, RunSnapshot, RunUpdates, ShiftChoice, StartReplay, error
 from oee.data.models import ReplayRun, ShiftRecord
 from oee.replay.diagnostics import restore_cleared_diagnostics
 from oee.db import get_session
 from oee.replay.repository import ReplayConflict, ReplayShiftNotFound, latest_run, run_updates
-from oee.replay.worker import configured_speed, start_web_replay
+from oee.replay.worker import configured_speed, set_replay_speed, start_web_replay
 
 router = APIRouter(tags=["Прогоны"])
 DatabaseSession = Annotated[Session, Depends(get_session)]
@@ -28,7 +29,7 @@ def run_options(session: DatabaseSession) -> list:
     responses={404: error("Режим demo выключен или смена не загружена."),
                409: error("Конфликт событий прогона."), 503: error("Некорректная настройка скорости эмулятора.")},
 )
-def start_run(session: DatabaseSession, choice: ShiftChoice | None = None) -> dict:
+def start_run(session: DatabaseSession, choice: StartReplay | None = None) -> dict:
     if os.getenv("OEE_MODE") != "demo":
         raise HTTPException(404, "Демонстрация отключена.")
     try:
@@ -36,13 +37,27 @@ def start_run(session: DatabaseSession, choice: ShiftChoice | None = None) -> di
     except ValueError as exc:
         raise HTTPException(503, str(exc)) from exc
     try:
-        result = start_web_replay(session, speed, choice.machine_id, choice.shift_id) if choice else start_web_replay(session, speed)
+        result = start_web_replay(session, speed, **choice.model_dump()) if choice else start_web_replay(session, speed)
     except ReplayConflict as exc:
         raise HTTPException(409, str(exc)) from exc
     except ReplayShiftNotFound as exc:
         raise HTTPException(404, str(exc)) from exc
     session.commit()
     return result
+
+
+@router.put("/api/runs/{run_id}/speed", response_model=ReplaySpeed, summary="Изменить скорость демонстрации")
+def change_speed(run_id: str, body: ReplaySpeed, session: DatabaseSession) -> ReplaySpeed:
+    if os.getenv("OEE_MODE") != "demo":
+        raise HTTPException(404, "Демонстрация отключена.")
+    run = session.get(ReplayRun, run_id, with_for_update=True)
+    if run is None:
+        raise HTTPException(404, "Прогон не найден.")
+    if run.finished or run.web_speed is None:
+        raise HTTPException(409, "Скорость можно изменить только во время веб-прогона.")
+    set_replay_speed(run, body.speed_multiplier, datetime.now(timezone.utc))
+    session.commit()
+    return body
 
 
 @router.get(

@@ -10,6 +10,7 @@ function shiftKey() {
 const activeKey = ref(shiftKey())
 
 function syncShift() {
+  if (new URLSearchParams(location.search).get('view') === 'report') return
   activeKey.value = shiftKey()
 }
 

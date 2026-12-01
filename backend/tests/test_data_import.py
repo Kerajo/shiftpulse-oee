@@ -14,7 +14,7 @@ from oee.domain.shift import ShiftHeader, Suggestion, stop_detail, summarize
 from oee.replay import diagnostics
 from oee.replay.repository import ReplayConflict, accept_event, latest_run, run_updates
 from oee.replay.schedule import INITIAL_DISPLAY_SECONDS, build_events
-from oee.replay.worker import ReplayWorker, start_web_replay
+from oee.replay.worker import ReplayWorker, set_replay_speed, start_web_replay
 
 DAY = "2026-11-01"
 
@@ -294,6 +294,34 @@ def test_web_replay_reuses_active_run_and_resumes_from_saved_cursor(s01_dir: Pat
         assert remaining["snapshot"]["downtime_seconds"] == 600
         assert remaining["next_after"] == 8
         assert start_web_replay(session, 60)["run_id"] != run_id
+    engine.dispose()
+
+
+def test_switch_replay_speed_preserves_clock_and_event_sequence(s01_dir):
+    engine = create_engine("sqlite://")
+    Base.metadata.create_all(engine)
+    origin = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    with Session(engine) as session, session.begin():
+        import_s01(session, s01_dir)
+        run_id = start_web_replay(session, 60)["run_id"]
+        session.get(ReplayRun, run_id).created_at = origin - timedelta(seconds=INITIAL_DISPLAY_SECONDS)
+
+    for elapsed, multiplier, simulated_minutes in [(4, 2, 4), (6, 2, 8), (8, 1, 12), (10, 1, 14)]:
+        now = origin + timedelta(seconds=elapsed)
+        with Session(engine) as session, session.begin():
+            set_replay_speed(session.get(ReplayRun, run_id), multiplier, now)
+        ReplayWorker(engine).advance(now)
+        with Session(engine) as session:
+            state = run_updates(session, run_id, 0)
+            start = datetime.fromisoformat(state["events"][0]["occurred_at"])
+            assert datetime.fromisoformat(state["snapshot"]["as_of"]) == start + timedelta(minutes=simulated_minutes)
+
+    ReplayWorker(engine).advance(origin + timedelta(hours=1))
+    with Session(engine) as session:
+        final = run_updates(session, run_id, 0)
+        assert [event["seq"] for event in final["events"]] == list(range(1, 9))
+        assert final["snapshot"]["finished"] and final["snapshot"]["produced"] == 4
+        assert final["snapshot"]["downtime_seconds"] == 600
     engine.dispose()
 
 
