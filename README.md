@@ -140,7 +140,7 @@ erDiagram
 | [`scripts/`](scripts/) и [`.github/workflows/`](.github/workflows/) | Запуск стенда и проверки API и эмулятора. В [`scripts/browser/`](scripts/browser/) лежат браузерные сценарии мастера. GitHub Actions выполняет проверки при отправке изменений. |
 | [`docs/`](docs/) | Схема БД, архитектура и контрольные значения для отчёта по сменам. |
 
-[Правила работы с кодом](AGENTS.md) · [Архитектура](docs/architecture.md) · [Работа над проектом](CONTRIBUTING.md) · [План первого этапа](PLAN.md)
+[Правила работы с кодом](AGENTS.md) · [Архитектура](docs/architecture.md) · [План первого этапа](PLAN.md)
 
 Источники данных и формулы прокомментированы рядом с [карточками OEE и выполнения плана](frontend/src/components/ShiftOverview.vue) и [расчётами за период](frontend/src/components/PeriodCalculations.vue).
 
@@ -169,4 +169,4 @@ python scripts/verify_demo.py
 docker compose exec -T api python -m pytest -q -p no:cacheprovider
 ```
 
-Для отдельного воспроизведения из командной строки доступна команда `docker compose --profile demo run --rm replay`. Ускорение задаётся через `REPLAY_SPEED`. Порядок проверки сценария мастера в Chromium описан в [CONTRIBUTING.md](CONTRIBUTING.md).
+Для отдельного воспроизведения из командной строки доступна команда `docker compose --profile demo run --rm replay`. Ускорение задаётся через `REPLAY_SPEED`.

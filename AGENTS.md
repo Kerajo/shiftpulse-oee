@@ -44,7 +44,7 @@
 | Бэкенд или формулы | На стенде с текущим кодом выполни `docker compose exec -T api python -m pytest -q -p no:cacheprovider`. Команда `python scripts/verify_demo.py` сверяет контрольную смену S01. |
 | Публичный API | `python scripts/qa_api.py --url http://127.0.0.1:8080` проверяет HTTP и схему OpenAPI через Nginx. |
 | Фронтенд | `docker compose build web` проверяет типы TypeScript и собирает приложение. Для изменений в сценарии мастера запусти также проверку в Chromium. |
-| Эмулятор, разбор или навигация | Используй отдельный Compose-проект с `OEE_CLASSIFIER=local`. Браузерный сценарий, `qa_replay.py` и `verify_demo.py --decisions` создают прогоны или меняют решения. [Команды для тестового стенда и Chromium](CONTRIBUTING.md). |
+| Эмулятор, разбор или навигация | Используй отдельный Compose-проект с `OEE_CLASSIFIER=local`. Браузерный сценарий, `qa_replay.py` и `verify_demo.py --decisions` создают прогоны или меняют решения. [Команды проверок в CI](.github/workflows/ci.yml). |
 
 Контроль для S01 — 1 440 изготовленных деталей, 1 368 годных, 72 бракованных, 50 минут простоя и OEE 76 %.
 
